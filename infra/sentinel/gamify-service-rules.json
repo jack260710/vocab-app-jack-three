@@ -1,0 +1,152 @@
+{
+  "datasource": "file",
+  "service": "gamify-service",
+  "app": "wordbuddy-gamify",
+  "clusterMode": false,
+  "note": "Points/badges/levels. Bursty on streak/combo events; warm-up + queue to smooth spikes.",
+  "flowRules": [
+    {
+      "resource": "GET:/api/gamify/points",
+      "limitApp": "default",
+      "grade": 1,
+      "count": 1500,
+      "strategy": 0,
+      "controlBehavior": 0,
+      "clusterMode": false
+    },
+    {
+      "resource": "GET:/api/gamify/level",
+      "limitApp": "default",
+      "grade": 1,
+      "count": 1500,
+      "strategy": 0,
+      "controlBehavior": 0,
+      "clusterMode": false
+    },
+    {
+      "resource": "POST:/api/gamify/points/award",
+      "limitApp": "default",
+      "grade": 1,
+      "count": 1500,
+      "strategy": 0,
+      "controlBehavior": 3,
+      "maxQueueingTimeMs": 500,
+      "warmUpPeriodSec": 15,
+      "clusterMode": false
+    },
+    {
+      "resource": "GET:/api/gamify/badges",
+      "limitApp": "default",
+      "grade": 1,
+      "count": 1500,
+      "strategy": 0,
+      "controlBehavior": 0,
+      "clusterMode": false
+    },
+    {
+      "resource": "GET:/api/gamify/achievements",
+      "limitApp": "default",
+      "grade": 1,
+      "count": 1500,
+      "strategy": 0,
+      "controlBehavior": 2,
+      "maxQueueingTimeMs": 500,
+      "clusterMode": false
+    },
+    {
+      "resource": "POST:/api/gamify/combo",
+      "limitApp": "default",
+      "grade": 1,
+      "count": 1200,
+      "strategy": 0,
+      "controlBehavior": 2,
+      "maxQueueingTimeMs": 800,
+      "clusterMode": false
+    },
+    {
+      "resource": "GET:/api/gamify/leaderboard",
+      "limitApp": "default",
+      "grade": 1,
+      "count": 800,
+      "strategy": 0,
+      "controlBehavior": 2,
+      "maxQueueingTimeMs": 1000,
+      "clusterMode": false
+    }
+  ],
+  "degradeRules": [
+    {
+      "resource": "POST:/api/gamify/points/award",
+      "grade": 0,
+      "count": 200,
+      "slowRatioThreshold": 1.0,
+      "timeWindow": 10,
+      "minRequestAmount": 5,
+      "statIntervalMs": 1000
+    },
+    {
+      "resource": "POST:/api/gamify/points/award",
+      "grade": 1,
+      "count": 0.5,
+      "timeWindow": 10,
+      "minRequestAmount": 5,
+      "statIntervalMs": 1000
+    },
+    {
+      "resource": "GET:/api/gamify/leaderboard",
+      "grade": 0,
+      "count": 250,
+      "slowRatioThreshold": 1.0,
+      "timeWindow": 10,
+      "minRequestAmount": 5,
+      "statIntervalMs": 1000
+    },
+    {
+      "resource": "POST:/api/gamify/combo",
+      "grade": 2,
+      "count": 30,
+      "timeWindow": 30,
+      "minRequestAmount": 5,
+      "statIntervalMs": 1000
+    }
+  ],
+  "systemRules": [
+    { "highestSystemLoad": 8, "avgRt": 50, "maxThread": 200, "qps": 3000, "highestCpuUsage": 0.8 }
+  ],
+  "authorityRules": [
+    {
+      "resource": "POST:/api/gamify/internal/award",
+      "limitApp": "wordbuddy-engine,wordbuddy-learning,wordbuddy-gateway",
+      "strategy": 0
+    },
+    {
+      "resource": "GET:/api/gamify/internal/summary/{userId}",
+      "limitApp": "wordbuddy-stats,wordbuddy-gateway",
+      "strategy": 0
+    }
+  ],
+  "paramFlowRules": [
+    {
+      "resource": "POST:/api/gamify/points/award",
+      "grade": 1,
+      "count": 90,
+      "paramIdx": 0,
+      "paramFlowItemList": [
+        { "object": "0", "classType": "java.lang.String", "count": 90 }
+      ],
+      "durationInSec": 60,
+      "note": "per-userId award writes: 90/min (idempotency key dedup)"
+    },
+    {
+      "resource": "GET:/api/gamify/leaderboard",
+      "grade": 1,
+      "count": 10,
+      "paramIdx": 0,
+      "paramFlowItemList": [
+        { "object": "0", "classType": "java.lang.String", "count": 10 }
+      ],
+      "durationInSec": 60,
+      "note": "per-IP leaderboard refresh: 10/min (cache heavy)"
+    }
+  ]
+}

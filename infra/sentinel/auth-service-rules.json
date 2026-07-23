@@ -1,0 +1,181 @@
+{
+  "datasource": "file",
+  "service": "auth-service",
+  "app": "wordbuddy-auth",
+  "clusterMode": false,
+  "note": "Per-instance limiting. clusterMode=false to avoid cross-node coordination overhead; gateway-level cluster limiting handled in gateway-rules.json.",
+  "flowRules": [
+    {
+      "resource": "POST:/api/auth/login",
+      "limitApp": "default",
+      "grade": 1,
+      "count": 500,
+      "strategy": 0,
+      "controlBehavior": 2,
+      "maxQueueingTimeMs": 1000,
+      "warmUpPeriodSec": 10,
+      "clusterMode": false
+    },
+    {
+      "resource": "POST:/api/auth/register",
+      "limitApp": "default",
+      "grade": 1,
+      "count": 200,
+      "strategy": 0,
+      "controlBehavior": 1,
+      "warmUpPeriodSec": 30,
+      "clusterMode": false
+    },
+    {
+      "resource": "POST:/api/auth/refresh",
+      "limitApp": "default",
+      "grade": 1,
+      "count": 1000,
+      "strategy": 0,
+      "controlBehavior": 0,
+      "clusterMode": false
+    },
+    {
+      "resource": "POST:/api/auth/logout",
+      "limitApp": "default",
+      "grade": 1,
+      "count": 800,
+      "strategy": 0,
+      "controlBehavior": 0,
+      "clusterMode": false
+    },
+    {
+      "resource": "POST:/api/auth/password/reset",
+      "limitApp": "default",
+      "grade": 1,
+      "count": 50,
+      "strategy": 0,
+      "controlBehavior": 2,
+      "maxQueueingTimeMs": 2000,
+      "clusterMode": false
+    },
+    {
+      "resource": "POST:/api/auth/password/forgot",
+      "limitApp": "default",
+      "grade": 1,
+      "count": 50,
+      "strategy": 0,
+      "controlBehavior": 2,
+      "maxQueueingTimeMs": 2000,
+      "clusterMode": false
+    },
+    {
+      "resource": "GET:/api/auth/sms/code",
+      "limitApp": "default",
+      "grade": 1,
+      "count": 100,
+      "strategy": 0,
+      "controlBehavior": 2,
+      "maxQueueingTimeMs": 1500,
+      "clusterMode": false
+    },
+    {
+      "resource": "GET:/api/auth/userinfo",
+      "limitApp": "default",
+      "grade": 1,
+      "count": 1500,
+      "strategy": 0,
+      "controlBehavior": 0,
+      "clusterMode": false
+    }
+  ],
+  "degradeRules": [
+    {
+      "resource": "POST:/api/auth/login",
+      "grade": 0,
+      "count": 200,
+      "slowRatioThreshold": 1.0,
+      "timeWindow": 10,
+      "minRequestAmount": 5,
+      "statIntervalMs": 1000
+    },
+    {
+      "resource": "POST:/api/auth/login",
+      "grade": 1,
+      "count": 0.5,
+      "timeWindow": 15,
+      "minRequestAmount": 5,
+      "statIntervalMs": 1000
+    },
+    {
+      "resource": "POST:/api/auth/register",
+      "grade": 0,
+      "count": 300,
+      "slowRatioThreshold": 1.0,
+      "timeWindow": 10,
+      "minRequestAmount": 5,
+      "statIntervalMs": 1000
+    },
+    {
+      "resource": "POST:/api/auth/password/reset",
+      "grade": 2,
+      "count": 10,
+      "timeWindow": 60,
+      "minRequestAmount": 5,
+      "statIntervalMs": 1000
+    },
+    {
+      "resource": "GET:/api/auth/sms/code",
+      "grade": 2,
+      "count": 5,
+      "timeWindow": 30,
+      "minRequestAmount": 5,
+      "statIntervalMs": 1000
+    }
+  ],
+  "systemRules": [
+    { "highestSystemLoad": 8, "avgRt": 50, "maxThread": 200, "qps": 3000, "highestCpuUsage": 0.8 }
+  ],
+  "authorityRules": [
+    {
+      "resource": "GET:/api/auth/internal/users/{id}",
+      "limitApp": "wordbuddy-gateway",
+      "strategy": 0
+    },
+    {
+      "resource": "DELETE:/api/auth/internal/sessions/{userId}",
+      "limitApp": "wordbuddy-gateway,wordbuddy-admin",
+      "strategy": 0
+    }
+  ],
+  "paramFlowRules": [
+    {
+      "resource": "POST:/api/auth/login",
+      "grade": 1,
+      "count": 5,
+      "paramIdx": 0,
+      "paramFlowItemList": [
+        { "object": "0", "classType": "java.lang.String", "count": 5 }
+      ],
+      "durationInSec": 60,
+      "note": "per-IP login attempts: 5/min"
+    },
+    {
+      "resource": "POST:/api/auth/password/forgot",
+      "grade": 1,
+      "count": 3,
+      "paramIdx": 0,
+      "paramFlowItemList": [
+        { "object": "0", "classType": "java.lang.String", "count": 3 }
+      ],
+      "durationInSec": 60,
+      "note": "per-email forgot-password: 3/min"
+    },
+    {
+      "resource": "GET:/api/auth/sms/code",
+      "grade": 1,
+      "count": 2,
+      "paramIdx": 0,
+      "paramFlowItemList": [
+        { "object": "0", "classType": "java.lang.String", "count": 2 }
+      ],
+      "durationInSec": 60,
+      "note": "per-phone SMS code: 2/min, anti-abuse"
+    }
+  ]
+}

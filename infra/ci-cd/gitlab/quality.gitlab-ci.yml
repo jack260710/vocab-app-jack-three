@@ -1,0 +1,89 @@
+# ============================================================
+# 词伴 WordBuddy - 代码质量片段
+# SonarQube + Checkstyle + SpotBugs
+# ============================================================
+
+# ============================================================
+# Quality 阶段: SonarQube 静态分析
+# ============================================================
+quality:sonar:
+  stage: quality
+  image:
+    name: maven:3.9-eclipse-temurin-17
+    entrypoint: [""]
+  variables:
+    SONAR_PROJECT_KEY: "wordbuddy"
+    GIT_DEPTH: "0"
+  script:
+    - echo "==> SonarQube 分析 (project=${SONAR_PROJECT_KEY})"
+    - |
+      mvn $MAVEN_CLI_OPTS verify sonar:sonar \
+        -Dsonar.projectKey=${SONAR_PROJECT_KEY} \
+        -Dsonar.projectName=wordbuddy \
+        -Dsonar.host.url=${SONAR_HOST_URL} \
+        -Dsonar.login=${SONAR_TOKEN} \
+        -Dsonar.sources=src/main/java \
+        -Dsonar.tests=src/test/java \
+        -Dsonar.java.coveragePlugin=jacoco \
+        -Dsonar.jacoco.reportPaths=target/site/jacoco/jacoco.xml \
+        -Dsonar.coverage.jacoco.xmlReportPaths=target/site/jacoco/jacoco.xml \
+        -Dsonar.exclusions=**/generated/**,**/dto/**,**/entity/** \
+        -Dsonar.qualitygate.wait=true
+    - echo "==> Sonar 质量门检查完成"
+  allow_failure: false
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "dev"'
+    - if: '$CI_COMMIT_BRANCH == "staging"'
+    - if: '$CI_COMMIT_BRANCH == "main"'
+  needs:
+    - job: build:matrix
+      artifacts: true
+      parallel:
+        matrix:
+          - SERVICE: [gateway, auth, user, word, learning, review, statistics, recommendation, notification, gamification, audit, search, monitor]
+
+# ============================================================
+# Checkstyle 代码规范检查
+# ============================================================
+quality:checkstyle:
+  stage: quality
+  image: maven:3.9-eclipse-temurin-17
+  script:
+    - echo "==> Checkstyle 代码规范检查"
+    - mvn $MAVEN_CLI_OPTS checkstyle:checkstyle -pl "wordbuddy-*" -am
+    - echo "==> Checkstyle 报告: target/checkstyle-result.xml"
+  artifacts:
+    name: "checkstyle-${IMAGE_TAG}"
+    paths:
+      - "**/target/checkstyle-result.xml"
+    expire_in: 7 days
+  allow_failure: true
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "dev"'
+    - if: '$CI_COMMIT_BRANCH == "staging"'
+  needs:
+    - job: build:matrix
+      artifacts: false
+
+# ============================================================
+# SpotBugs 静态缺陷分析
+# ============================================================
+quality:spotbugs:
+  stage: quality
+  image: maven:3.9-eclipse-temurin-17
+  script:
+    - echo "==> SpotBugs 缺陷分析"
+    - mvn $MAVEN_CLI_OPTS spotbugs:check -pl "wordbuddy-*" -am
+  artifacts:
+    name: "spotbugs-${IMAGE_TAG}"
+    paths:
+      - "**/target/spotbugsXml.xml"
+      - "**/target/spotbugs.xml"
+    expire_in: 7 days
+  allow_failure: true
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "staging"'
+    - if: '$CI_COMMIT_BRANCH == "main"'
+  needs:
+    - job: build:matrix
+      artifacts: false

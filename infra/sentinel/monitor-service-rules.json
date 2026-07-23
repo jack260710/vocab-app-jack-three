@@ -1,0 +1,126 @@
+{
+  "datasource": "file",
+  "service": "monitor-service",
+  "app": "wordbuddy-monitor",
+  "clusterMode": false,
+  "note": "Metrics/alerting ingestion. High QPS scrape endpoints; admin alert config writes restricted.",
+  "flowRules": [
+    {
+      "resource": "POST:/api/monitor/metrics/ingest",
+      "limitApp": "default",
+      "grade": 1,
+      "count": 5000,
+      "strategy": 0,
+      "controlBehavior": 2,
+      "maxQueueingTimeMs": 300,
+      "clusterMode": false
+    },
+    {
+      "resource": "GET:/api/monitor/metrics",
+      "limitApp": "default",
+      "grade": 1,
+      "count": 1000,
+      "strategy": 0,
+      "controlBehavior": 0,
+      "clusterMode": false
+    },
+    {
+      "resource": "GET:/api/monitor/alerts",
+      "limitApp": "default",
+      "grade": 1,
+      "count": 600,
+      "strategy": 0,
+      "controlBehavior": 2,
+      "maxQueueingTimeMs": 800,
+      "clusterMode": false
+    },
+    {
+      "resource": "GET:/api/monitor/health/{service}",
+      "limitApp": "default",
+      "grade": 1,
+      "count": 2000,
+      "strategy": 0,
+      "controlBehavior": 0,
+      "clusterMode": false
+    },
+    {
+      "resource": "POST:/api/monitor/alerts/rule",
+      "limitApp": "default",
+      "grade": 1,
+      "count": 50,
+      "strategy": 0,
+      "controlBehavior": 0,
+      "clusterMode": false
+    },
+    {
+      "resource": "POST:/api/monitor/silence",
+      "limitApp": "default",
+      "grade": 1,
+      "count": 30,
+      "strategy": 0,
+      "controlBehavior": 0,
+      "clusterMode": false
+    }
+  ],
+  "degradeRules": [
+    {
+      "resource": "POST:/api/monitor/metrics/ingest",
+      "grade": 0,
+      "count": 200,
+      "slowRatioThreshold": 1.0,
+      "timeWindow": 10,
+      "minRequestAmount": 5,
+      "statIntervalMs": 1000
+    },
+    {
+      "resource": "POST:/api/monitor/metrics/ingest",
+      "grade": 1,
+      "count": 0.5,
+      "timeWindow": 10,
+      "minRequestAmount": 5,
+      "statIntervalMs": 1000
+    },
+    {
+      "resource": "GET:/api/monitor/alerts",
+      "grade": 0,
+      "count": 300,
+      "slowRatioThreshold": 1.0,
+      "timeWindow": 10,
+      "minRequestAmount": 5,
+      "statIntervalMs": 1000
+    }
+  ],
+  "systemRules": [
+    { "highestSystemLoad": 10, "avgRt": 50, "maxThread": 250, "qps": 6000, "highestCpuUsage": 0.85 }
+  ],
+  "authorityRules": [
+    {
+      "resource": "POST:/api/monitor/alerts/rule",
+      "limitApp": "wordbuddy-gateway,wordbuddy-admin",
+      "strategy": 0
+    },
+    {
+      "resource": "POST:/api/monitor/silence",
+      "limitApp": "wordbuddy-gateway,wordbuddy-admin",
+      "strategy": 0
+    },
+    {
+      "resource": "POST:/api/monitor/metrics/ingest",
+      "limitApp": "wordbuddy-gateway,wordbuddy-sidecar",
+      "strategy": 0
+    }
+  ],
+  "paramFlowRules": [
+    {
+      "resource": "GET:/api/monitor/health/{service}",
+      "grade": 1,
+      "count": 120,
+      "paramIdx": 0,
+      "paramFlowItemList": [
+        { "object": "0", "classType": "java.lang.String", "count": 120 }
+      ],
+      "durationInSec": 60,
+      "note": "per-service health probe: 120/min"
+    }
+  ]
+}

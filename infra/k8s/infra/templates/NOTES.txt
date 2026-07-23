@@ -1,0 +1,60 @@
+==========================================================================
+  词伴 WordBuddy 有状态基础设施已部署 (release: {{ .Release.Name }})
+==========================================================================
+
+本 Chart 部署 WordBuddy 所需的全套有状态中间件 HA 清单。
+所有组件: 多副本 + 跨可用区打散 (topologySpreadConstraints on
+topology.kubernetes.io/zone) + PodAntiAffinity + PDB minAvailable 2，
+保证单个 AZ 故障下仍可用，支撑整体 99.999% SLA。
+
+▌组件状态
+{{- if .Values.patroni.enabled }}
+  • PostgreSQL (Patroni)  : {{ .Values.patroni.replicas }} 节点, 同步复制 RPO=0, 存储 {{ .Values.patroni.storage }}
+      - master  : wordbuddy-patroni-master:{{ .Values.patroni.port }}
+      - replicas: wordbuddy-patroni-replicas:{{ .Values.patroni.port }}
+{{- end }}
+{{- if .Values.redisCluster.enabled }}
+  • Redis Cluster         : {{ .Values.redisCluster.masters }} 主 + 副本, 共 {{ mul .Values.redisCluster.masters (add .Values.redisCluster.replicasPerMaster 1) }} 节点, 持久化 {{ .Values.redisCluster.persistence.size }}
+      - wordbuddy-redis:{{ .Values.redisCluster.port }}
+{{- end }}
+{{- if .Values.kafka.enabled }}
+  • Kafka (KRaft)         : {{ .Values.kafka.brokers }} broker,RF={{ .Values.kafka.replicationFactor }},minISR={{ .Values.kafka.minInSyncReplicas }}, 存储 {{ .Values.kafka.storage }}
+      - wordbuddy-kafka-headless:{{ .Values.kafka.clientPort }}
+{{- end }}
+{{- if .Values.minio.enabled }}
+  • MinIO                 : {{ .Values.minio.replicas }} 节点纠删码, 存储 {{ .Values.minio.storage }}
+      - wordbuddy-minio:{{ .Values.minio.port }}
+{{- end }}
+{{- if .Values.elasticsearch.enabled }}
+  • Elasticsearch         : {{ .Values.elasticsearch.replicas }} 节点 (master+data), 存储 {{ .Values.elasticsearch.storage }}
+      - wordbuddy-elasticsearch:{{ .Values.elasticsearch.port }}
+{{- end }}
+
+▌高可用要点
+  ✓ 3 副本 (MinIO 4) 跨可用区打散 + podAntiAffinity required
+  ✓ PDB minAvailable 2 —— 节点维护/升级不击穿
+  ✓ Patroni 同步复制 (RPO=0), 主挂 <30s 自动选主
+  ✓ Kafka RF=3 minISR=2 —— 单 broker 故障数据不丢
+  ✓ Redis Cluster 自动 failover, 槽位重分配
+  ✓ ES 至少 1 分片副本, 单节点故障集群仍绿
+
+▌生产推荐: 使用官方 Operator 取代裸清单
+  • PostgreSQL : Zalando postgres-operator  (Patroni + Spilo, DCS 选主)
+    https://github.com/zalando/postgres-operator
+  • Redis      : bitnami/redis-cluster
+    https://github.com/bitnami/charts/tree/main/bitnami/redis-cluster
+  • Kafka      : Strimzi (KRaft)
+    https://strimzi.io/
+  • MinIO      : MinIO Operator
+    https://github.com/minio/operator
+  • ES         : Elastic Cloud on Kubernetes (ECK)
+    https://www.elastic.co/guide/en/cloud-on-k8s/
+
+▌密钥 (务必外部注入, 勿内联明文)
+  wordbuddy-patroni-secrets        : superuser-password, replication-password
+  wordbuddy-redis-secrets          : redis-password
+  wordbuddy-minio-secrets          : root-user, root-password
+  wordbuddy-elasticsearch-secrets  : elastic-password
+  建议通过 SealedSecrets / External Secrets Operator 从 Vault/KMS 注入。
+
+==========================================================================

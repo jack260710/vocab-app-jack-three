@@ -1,0 +1,199 @@
+# 词伴 WordBuddy - 服务层告警规则
+# 覆盖 12 微服务 + gateway: 5xx / 延迟 / 错误预算 / 重启 / HPA / HikariCP / 熔断 / Sentinel / JVM
+groups:
+  - name: wordbuddy-service-availability
+    interval: 30s
+    rules:
+      # 5xx 错误率 > 1% 持续 2 分钟
+      - alert: HighErrorRate5xx
+        expr: |
+          (
+            sum(rate(http_server_requests_seconds_count{status=~"5.."}[2m])) by (service)
+            /
+            clamp_min(sum(rate(http_server_requests_seconds_count[2m])) by (service), 1)
+          ) > 0.01
+        for: 2m
+        labels:
+          severity: critical
+          team: service
+          category: availability
+        annotations:
+          summary: "{{ $labels.service }} 5xx 错误率过高"
+          description: "服务 {{ $labels.service }} 的 5xx 错误率超过 1% (当前 {{ $value | humanizePercentage }}), 持续 2 分钟。"
+          runbook: "https://runbooks.wordbuddy.cn/service/high-5xx-rate"
+
+      # p99 延迟 > 300ms
+      - alert: HighLatencyP99
+        expr: |
+          (
+            histogram_quantile(0.99,
+              sum(rate(http_server_requests_seconds_bucket[5m])) by (le, service)
+            ) * 1000
+          ) > 300
+        for: 5m
+        labels:
+          severity: warning
+          team: service
+          category: latency
+        annotations:
+          summary: "{{ $labels.service }} p99 延迟超过 300ms"
+          description: "服务 {{ $labels.service }} 的 p99 延迟为 {{ $value }}ms, 超过 300ms SLO 阈值。"
+          runbook: "https://runbooks.wordbuddy.cn/service/high-latency"
+
+      # Pod 重启次数 > 3 (5 分钟内)
+      - alert: PodRestartCountHigh
+        expr: |
+          increase(kube_pod_container_status_restarts_total{namespace="wordbuddy"}[5m]) > 3
+        for: 2m
+        labels:
+          severity: critical
+          team: service
+          category: stability
+        annotations:
+          summary: "Pod {{ $labels.pod }} 频繁重启"
+          description: "容器 {{ $labels.container }} 在过去 5 分钟内重启 {{ $value }} 次, 可能存在 OOM / 崩溃 / 健康检查失败。"
+          runbook: "https://runbooks.wordbuddy.cn/service/pod-crashloop"
+
+      # HPA 已达最大副本数
+      - alert: HPAAtMaxReplicas
+        expr: |
+          kube_horizontalpodautoscaler_spec_max_replicas
+            == kube_horizontalpodautoscaler_status_current_replicas
+          and
+          kube_horizontalpodautoscaler_status_current_replicas
+            > kube_horizontalpodautoscaler_status_desired_replicas
+        for: 10m
+        labels:
+          severity: warning
+          team: service
+          category: scaling
+        annotations:
+          summary: "HPA {{ $labels.horizontalpodautoscaler }} 已达最大副本数"
+          description: "HPA 已达上限 {{ $value }} 副本但仍有扩容需求, 可能需要调整资源或扩容上限。"
+          runbook: "https://runbooks.wordbuddy.cn/service/hpa-maxed"
+
+  - name: wordbuddy-service-resources
+    interval: 30s
+    rules:
+      # HikariCP 连接池利用率 > 90% (active / max)
+      - alert: HikariCPoolUtilizationHigh
+        expr: |
+          (
+            hikaricp_connections_active
+            /
+            clamp_min(hikaricp_connections_max, 1)
+          ) > 0.90
+        for: 3m
+        labels:
+          severity: critical
+          team: service
+          category: dbpool
+        annotations:
+          summary: "{{ $labels.service }} HikariCP 连接池利用率过高"
+          description: "服务 {{ $labels.service }} 的 HikariCP 池 active/max = {{ $value | humanizePercentage }} > 90%, 连接池即将耗尽, 后续请求将排队/超时。"
+          runbook: "https://runbooks.wordbuddy.cn/service/hikari-pool-exhaustion"
+
+      # Resilience4j 熔断器打开
+      - alert: CircuitBreakerOpen
+        expr: |
+          resilience4j_circuitbreaker_state{name!=""} == 2
+          or
+          resilience4j_circuitbreaker_calls{kind="not_permitted",} > 0
+        for: 1m
+        labels:
+          severity: critical
+          team: service
+          category: resilience
+        annotations:
+          summary: "{{ $labels.service }} 熔断器 {{ $labels.name }} 已打开"
+          description: "Resilience4j 熔断器处于 OPEN 状态, 调用被拒绝 (not_permitted > 0), 下游依赖可能不可用。"
+          runbook: "https://runbooks.wordbuddy.cn/service/circuit-breaker-open"
+
+      # Sentinel 限流拦截 QPS > 100
+      - alert: SentinelBlockedQPSHigh
+        expr: |
+          sum(rate(sentinel_block_exception_total[1m])) by (service, resource) > 100
+        for: 2m
+        labels:
+          severity: warning
+          team: service
+          category: flowcontrol
+        annotations:
+          summary: "{{ $labels.service }} Sentinel 限流拦截 QPS 过高"
+          description: "资源 {{ $labels.resource }} 被拦截 QPS = {{ $value }} > 100, 流量超限, 需评估扩容或限流策略。"
+          runbook: "https://runbooks.wordbuddy.cn/service/sentinel-blocked"
+
+      # JVM 线程数过高
+      - alert: JVMThreadsHigh
+        expr: |
+          jvm_threads_states_threads{state="runnable"} > 500
+          or
+          jvm_threads_states_threads > 1000
+        for: 5m
+        labels:
+          severity: warning
+          team: service
+          category: jvm
+        annotations:
+          summary: "{{ $labels.service }} JVM 线程数过高"
+          description: "服务 {{ $labels.service }} 的 JVM 线程数 {{ $value }}, 可能存在线程泄漏或线程饥饿。"
+          runbook: "https://runbooks.wordbuddy.cn/service/jvm-threads-high"
+
+      # JVM 堆内存使用过高 (>85%)
+      - alert: JVMHeapUsageHigh
+        expr: |
+          (
+            jvm_memory_used_bytes{area="heap"}
+            /
+            clamp_min(jvm_memory_max_bytes{area="heap"}, 1)
+          ) > 0.85
+        for: 5m
+        labels:
+          severity: warning
+          team: service
+          category: jvm
+        annotations:
+          summary: "{{ $labels.service }} JVM 堆内存使用过高"
+          description: "堆内存使用 {{ $value | humanizePercentage }} > 85%, 可能即将触发 Full GC / OOM。"
+          runbook: "https://runbooks.wordbuddy.cn/service/jvm-heap-high"
+
+      # Full GC 频繁
+      - alert: JVMFullGCFrequent
+        expr: |
+          increase(jvm_gc_pause_seconds_count{action="end of major GC"}[5m]) > 3
+        for: 2m
+        labels:
+          severity: warning
+          team: service
+          category: jvm
+        annotations:
+          summary: "{{ $labels.service }} Full GC 频繁"
+          description: "5 分钟内 Full GC {{ $value }} 次, 可能存在内存泄漏。"
+          runbook: "https://runbooks.wordbuddy.cn/service/jvm-fullgc"
+
+  - name: wordbuddy-service-slo-burn
+    interval: 30s
+    rules:
+      # 错误预算快速燃烧 (99.999% SLO, 5m/1h 双窗口, 14.4x)
+      - alert: ErrorBudgetBurnFast
+        expr: |
+          (
+            sum(rate(http_server_requests_seconds_count{status=~"5.."}[5m])) by (service)
+            /
+            clamp_min(sum(rate(http_server_requests_seconds_count[5m])) by (service), 1)
+          ) > (1 - 0.99999) * 14.4
+          and
+          (
+            sum(rate(http_server_requests_seconds_count{status=~"5.."}[1h])) by (service)
+            /
+            clamp_min(sum(rate(http_server_requests_seconds_count[1h])) by (service), 1)
+          ) > (1 - 0.99999) * 14.4
+        for: 2m
+        labels:
+          severity: critical
+          team: service
+          category: slo
+        annotations:
+          summary: "{{ $labels.service }} 错误预算快速燃烧 (page)"
+          description: "5m+1h 双窗口错误率均超 14.4x 燃烧率, 1 小时内将耗尽 5% 年度错误预算。"
+          runbook: "https://runbooks.wordbuddy.cn/slo/error-budget-burn"

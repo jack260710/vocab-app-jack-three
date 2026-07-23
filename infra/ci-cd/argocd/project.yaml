@@ -1,0 +1,115 @@
+# ============================================================
+# 词伴 WordBuddy - ArgoCD AppProject
+# 等保 2.0 合规: source/dest 限制
+# 仅允许白名单仓库、指定 namespace、受限 cluster 资源
+# ============================================================
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: wordbuddy
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  description: 词伴 WordBuddy 微服务项目 (13 服务: gateway + 12 微服务)
+
+  # 源仓库白名单（等保要求：仅允许指定 Git 仓库）
+  sourceRepos:
+    - git@gitlab.wordbuddy.internal:wordbuddy/wordbuddy-platform.git
+    - git@gitlab.wordbuddy.internal:wordbuddy/wordbuddy-helm-charts.git
+    - https://gitlab.wordbuddy.internal/wordbuddy/wordbuddy-platform.git
+
+  # 目标集群 + namespace 白名单
+  destinations:
+    # dev 环境
+    - server: https://k8s-api.wordbuddy.internal:6443
+      namespace: "wordbuddy-dev-*"
+    # staging 环境
+    - server: https://k8s-api.wordbuddy.internal:6443
+      namespace: "wordbuddy-staging-*"
+    # 生产环境
+    - server: https://k8s-api.wordbuddy.internal:6443
+      namespace: "wordbuddy-prod-*"
+    # DR 集群
+    - server: https://k8s-dr.wordbuddy.internal:6443
+      namespace: "wordbuddy-prod-*"
+
+  # 允许部署的集群资源（等保最小权限）
+  clusterResourceWhitelist:
+    - group: ""
+      kind: Namespace
+    - group: ""
+      kind: PersistentVolume
+    - group: rbac.authorization.k8s.io
+      kind: ClusterRole
+    - group: rbac.authorization.k8s.io
+      kind: ClusterRoleBinding
+    - group: networking.istio.io
+      kind: Gateway
+    - group: networking.istio.io
+      kind: VirtualService
+
+  # 禁止部署的集群资源（防止误操作高危资源）
+  clusterResourceBlacklist:
+    - group: ""
+      kind: Node
+    - group: ""
+      kind: ServiceAccount
+      namespace: kube-system
+    - group: policy
+      kind: PodSecurityPolicy
+
+  # 允许的 namespace 资源
+  namespaceResourceWhitelist:
+    - group: "*"
+      kind: "*"
+
+  # 禁止的 namespace 资源（保护 kube-system 等）
+  namespaceResourceBlacklist:
+    - group: ""
+      kind: ResourceQuota
+    - group: ""
+      kind: LimitRange
+
+  # 角色绑定 (RBAC)
+  roles:
+    - name: developer
+      description: 开发团队 - dev/staging 读写，prod 只读
+      policies:
+        - p, proj:wordbuddy:developer, applications, get, wordbuddy/*, allow
+        - p, proj:wordbuddy:developer, applications, sync, wordbuddy/wordbuddy-dev-*, allow
+        - p, proj:wordbuddy:developer, applications, sync, wordbuddy/wordbuddy-staging-*, allow
+      groups:
+        - wordbuddy-developers
+    - name: release-manager
+      description: 发布经理 - 全环境读写 + 生产发布权限
+      policies:
+        - p, proj:wordbuddy:release-manager, applications, get, wordbuddy/*, allow
+        - p, proj:wordbuddy:release-manager, applications, sync, wordbuddy/*, allow
+        - p, proj:wordbuddy:release-manager, applications, action/*, wordbuddy/*, allow
+      groups:
+        - wordbuddy-release-managers
+    - name: sre
+      description: SRE - 全权限 + 回滚
+      policies:
+        - p, proj:wordbuddy:sre, applications, *, wordbuddy/*, allow
+        - p, proj:wordbuddy:sre, exec, *, allow
+      groups:
+        - wordbuddy-sre
+
+  # 同步窗口（生产仅工作日 10:00-20:00 可发布）
+  syncWindows:
+    - kind: allow
+      schedule: "0 10 * * 1-5"
+      duration: "10h"
+      applications:
+        - "wordbuddy-prod-*"
+      namespaces:
+        - "wordbuddy-prod-*"
+      clusters:
+        - "https://k8s-api.wordbuddy.internal:6443"
+      manualSync: true
+
+  # 资源标记（自动注入）
+  sourceNamespaces:
+    - argocd

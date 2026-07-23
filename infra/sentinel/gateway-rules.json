@@ -1,0 +1,245 @@
+{
+  "datasource": "file",
+  "service": "wordbuddy-gateway",
+  "app": "wordbuddy-gateway",
+  "clusterMode": true,
+  "clusterClientConfig": {
+    "serverHost": "sentinel-token-server",
+    "serverPort": 8719,
+    "requestTimeout": 20
+  },
+  "note": "Gateway-level cluster limiting for aggregate route resources. clusterMode=true for shared quota across gateway replicas; service-level per-instance rules live in *-service-rules.json. controlBehavior: 0=default(reject), 1=warmUp, 2=rateLimiter(queue), 3=warmUp+rateLimiter.",
+  "flowRules": [
+    {
+      "resource": "/api/learning/**",
+      "limitApp": "default",
+      "grade": 1,
+      "count": 2000,
+      "strategy": 0,
+      "controlBehavior": 0,
+      "clusterMode": true,
+      "clusterConfig": { "fallbackToLocalWhenFail": true, "thresholdType": 0 }
+    },
+    {
+      "resource": "/api/auth/login",
+      "limitApp": "default",
+      "grade": 1,
+      "count": 500,
+      "strategy": 0,
+      "controlBehavior": 2,
+      "maxQueueingTimeMs": 1000,
+      "clusterMode": true,
+      "clusterConfig": { "fallbackToLocalWhenFail": true, "thresholdType": 0 }
+    },
+    {
+      "resource": "/api/gamify/**",
+      "limitApp": "default",
+      "grade": 1,
+      "count": 1500,
+      "strategy": 0,
+      "controlBehavior": 0,
+      "clusterMode": true,
+      "clusterConfig": { "fallbackToLocalWhenFail": true, "thresholdType": 0 }
+    },
+    {
+      "resource": "/api/engine/review/submit",
+      "limitApp": "default",
+      "grade": 1,
+      "count": 1500,
+      "strategy": 0,
+      "controlBehavior": 2,
+      "maxQueueingTimeMs": 500,
+      "clusterMode": true,
+      "clusterConfig": { "fallbackToLocalWhenFail": true, "thresholdType": 0 }
+    },
+    {
+      "resource": "/api/content/**",
+      "limitApp": "default",
+      "grade": 1,
+      "count": 2000,
+      "strategy": 0,
+      "controlBehavior": 0,
+      "clusterMode": true,
+      "clusterConfig": { "fallbackToLocalWhenFail": true, "thresholdType": 0 }
+    },
+    {
+      "resource": "/api/social/**",
+      "limitApp": "default",
+      "grade": 1,
+      "count": 1200,
+      "strategy": 0,
+      "controlBehavior": 0,
+      "clusterMode": true,
+      "clusterConfig": { "fallbackToLocalWhenFail": true, "thresholdType": 0 }
+    },
+    {
+      "resource": "/api/reward/**",
+      "limitApp": "default",
+      "grade": 1,
+      "count": 600,
+      "strategy": 0,
+      "controlBehavior": 0,
+      "clusterMode": true,
+      "clusterConfig": { "fallbackToLocalWhenFail": true, "thresholdType": 0 }
+    },
+    {
+      "resource": "/api/notify/**",
+      "limitApp": "default",
+      "grade": 1,
+      "count": 1500,
+      "strategy": 0,
+      "controlBehavior": 2,
+      "maxQueueingTimeMs": 2000,
+      "clusterMode": true,
+      "clusterConfig": { "fallbackToLocalWhenFail": true, "thresholdType": 0 }
+    },
+    {
+      "resource": "/api/stats/**",
+      "limitApp": "default",
+      "grade": 1,
+      "count": 1000,
+      "strategy": 0,
+      "controlBehavior": 0,
+      "clusterMode": true,
+      "clusterConfig": { "fallbackToLocalWhenFail": true, "thresholdType": 0 }
+    },
+    {
+      "resource": "/api/admin/**",
+      "limitApp": "default",
+      "grade": 1,
+      "count": 200,
+      "strategy": 0,
+      "controlBehavior": 0,
+      "clusterMode": true,
+      "clusterConfig": { "fallbackToLocalWhenFail": true, "thresholdType": 0 }
+    },
+    {
+      "resource": "/api/config/**",
+      "limitApp": "default",
+      "grade": 1,
+      "count": 3000,
+      "strategy": 0,
+      "controlBehavior": 0,
+      "clusterMode": true,
+      "clusterConfig": { "fallbackToLocalWhenFail": true, "thresholdType": 0 }
+    },
+    {
+      "resource": "/api/auth/**",
+      "limitApp": "default",
+      "grade": 1,
+      "count": 800,
+      "strategy": 0,
+      "controlBehavior": 0,
+      "clusterMode": true,
+      "clusterConfig": { "fallbackToLocalWhenFail": true, "thresholdType": 0 }
+    }
+  ],
+  "degradeRules": [
+    {
+      "resource": "/api/engine/review/submit",
+      "grade": 0,
+      "count": 200,
+      "slowRatioThreshold": 1.0,
+      "timeWindow": 10,
+      "minRequestAmount": 5,
+      "statIntervalMs": 1000
+    },
+    {
+      "resource": "/api/engine/review/submit",
+      "grade": 1,
+      "count": 0.5,
+      "timeWindow": 10,
+      "minRequestAmount": 5,
+      "statIntervalMs": 1000
+    },
+    {
+      "resource": "/api/auth/login",
+      "grade": 0,
+      "count": 200,
+      "slowRatioThreshold": 1.0,
+      "timeWindow": 10,
+      "minRequestAmount": 5,
+      "statIntervalMs": 1000
+    },
+    {
+      "resource": "/api/learning/**",
+      "grade": 1,
+      "count": 0.5,
+      "timeWindow": 10,
+      "minRequestAmount": 5,
+      "statIntervalMs": 1000
+    },
+    {
+      "resource": "/api/reward/exchange",
+      "grade": 1,
+      "count": 0.3,
+      "timeWindow": 20,
+      "minRequestAmount": 5,
+      "statIntervalMs": 1000
+    },
+    {
+      "resource": "/api/notify/sms",
+      "grade": 2,
+      "count": 20,
+      "timeWindow": 30,
+      "minRequestAmount": 5,
+      "statIntervalMs": 1000
+    }
+  ],
+  "systemRules": [
+    { "highestSystemLoad": 8, "avgRt": 50, "maxThread": 200, "qps": 3000, "highestCpuUsage": 0.8 }
+  ],
+  "authorityRules": [
+    {
+      "resource": "/api/auth/internal/**",
+      "limitApp": "wordbuddy-gateway",
+      "strategy": 0
+    },
+    {
+      "resource": "/api/**/internal/**",
+      "limitApp": "wordbuddy-gateway,wordbuddy-sidecar",
+      "strategy": 0,
+      "note": "block external direct access to internal endpoints"
+    },
+    {
+      "resource": "/api/admin/**",
+      "limitApp": "wordbuddy-gateway",
+      "strategy": 0
+    }
+  ],
+  "paramFlowRules": [
+    {
+      "resource": "/api/auth/login",
+      "grade": 1,
+      "count": 5,
+      "paramIdx": 0,
+      "paramFlowItemList": [
+        { "object": "0", "classType": "java.lang.String", "count": 5 }
+      ],
+      "durationInSec": 60,
+      "note": "cluster-wide per-IP login: 5/min"
+    },
+    {
+      "resource": "/api/notify/sms",
+      "grade": 1,
+      "count": 2,
+      "paramIdx": 0,
+      "paramFlowItemList": [
+        { "object": "0", "classType": "java.lang.String", "count": 2 }
+      ],
+      "durationInSec": 60,
+      "note": "cluster-wide per-phone SMS: 2/min"
+    },
+    {
+      "resource": "/api/reward/exchange",
+      "grade": 1,
+      "count": 5,
+      "paramIdx": 0,
+      "paramFlowItemList": [
+        { "object": "0", "classType": "java.lang.String", "count": 5 }
+      ],
+      "durationInSec": 60,
+      "note": "cluster-wide per-userId exchange: 5/min"
+    }
+  ]
+}

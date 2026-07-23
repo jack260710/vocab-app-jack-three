@@ -1,0 +1,116 @@
+{
+  "annotations": {"list": []},
+  "editable": true,
+  "graphTooltip": 1,
+  "id": null,
+  "panels": [
+    {
+      "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
+      "fieldConfig": {"defaults": {"color": {"mode": "thresholds"}, "thresholds": {"mode": "absolute", "steps": [{"color": "red"}, {"color": "yellow", "value": 0.25}, {"color": "green", "value": 0.5}]}, "unit": "percentunit"}, "overrides": []},
+      "gridPos": {"h": 7, "w": 8, "x": 0, "y": 0},
+      "id": 1,
+      "options": {"orientation": "auto", "reduceOptions": {"calcs": ["lastNotNull"]}, "showThresholdLabels": false, "showThresholdMarkers": true},
+      "targets": [{"expr": "wordbuddy:error_budget:remaining_30d", "legendFormat": "{{service}}", "refId": "A"}],
+      "title": "错误预算剩余 (30d)",
+      "type": "gauge"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
+      "fieldConfig": {"defaults": {"color": {"mode": "thresholds"}, "thresholds": {"mode": "absolute", "steps": [{"color": "green"}, {"color": "red", "value": 0.00001}]}, "unit": "percentunit"}, "overrides": []},
+      "gridPos": {"h": 7, "w": 8, "x": 8, "y": 0},
+      "id": 2,
+      "options": {"orientation": "auto", "reduceOptions": {"calcs": ["lastNotNull"]}},
+      "targets": [{"expr": "wordbuddy:request_error:ratio_rate1h", "legendFormat": "{{service}}", "refId": "A"}],
+      "title": "当前错误率 (1h, SLO 0.001%)",
+      "type": "gauge"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
+      "fieldConfig": {"defaults": {"color": {"mode": "thresholds"}, "thresholds": {"mode": "absolute", "steps": [{"color": "green"}, {"color": "orange", "value": 6}, {"color": "red", "value": 14.4}]}, "unit": "x"}, "overrides": []},
+      "gridPos": {"h": 7, "w": 8, "x": 16, "y": 0},
+      "id": 3,
+      "options": {"orientation": "auto", "reduceOptions": {"calcs": ["lastNotNull"]}},
+      "targets": [{"expr": "wordbuddy:error_budget:burn_rate1h", "legendFormat": "{{service}}", "refId": "A"}],
+      "title": "错误预算燃烧率 (1h, >14.4x page)",
+      "type": "gauge"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
+      "fieldConfig": {"defaults": {"color": {"mode": "palette-classic"}, "custom": {"drawStyle": "line", "lineWidth": 2}, "unit": "percentunit"}, "overrides": []},
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 7},
+      "id": 4,
+      "options": {"legend": {"displayMode": "table", "placement": "right"}},
+      "targets": [
+        {"expr": "wordbuddy:request_success:ratio_rate5m", "legendFormat": "{{service}} 5m", "refId": "A"},
+        {"expr": "wordbuddy:request_success:ratio_rate1h", "legendFormat": "{{service}} 1h", "refId": "B"},
+        {"expr": "wordbuddy:request_success:ratio_rate1d", "legendFormat": "{{service}} 1d", "refId": "C"}
+      ],
+      "title": "请求成功率 (5m / 1h / 1d)",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
+      "fieldConfig": {"defaults": {"color": {"mode": "palette-classic"}, "custom": {"drawStyle": "line", "lineWidth": 2}, "unit": "x"}, "overrides": []},
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 7},
+      "id": 5,
+      "options": {"legend": {"displayMode": "table", "placement": "right"}},
+      "targets": [
+        {"expr": "wordbuddy:error_budget:burn_rate5m", "legendFormat": "{{service}} 5m burn", "refId": "A"},
+        {"expr": "wordbuddy:error_budget:burn_rate1h", "legendFormat": "{{service}} 1h burn", "refId": "B"}
+      ],
+      "title": "可用性错误预算燃烧率 (14.4x 阈值)",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
+      "fieldConfig": {"defaults": {"color": {"mode": "palette-classic"}, "custom": {"drawStyle": "line", "lineWidth": 2}, "unit": "percentunit"}, "overrides": []},
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 15},
+      "id": 6,
+      "options": {"legend": {"displayMode": "table", "placement": "right"}},
+      "targets": [
+        {"expr": "wordbuddy:latency_under_300ms:ratio_rate5m", "legendFormat": "{{service}} 5m", "refId": "A"},
+        {"expr": "wordbuddy:latency_under_300ms:ratio_rate1h", "legendFormat": "{{service}} 1h", "refId": "B"}
+      ],
+      "title": "延迟 SLO (300ms 内请求占比, 应>99%)",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
+      "fieldConfig": {"defaults": {"color": {"mode": "palette-classic"}, "custom": {"drawStyle": "line", "lineWidth": 2}, "unit": "x"}, "overrides": []},
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 15},
+      "id": 7,
+      "options": {"legend": {"displayMode": "table", "placement": "right"}},
+      "targets": [
+        {"expr": "wordbuddy:latency_budget:burn_rate5m", "legendFormat": "{{service}} 5m", "refId": "A"},
+        {"expr": "wordbuddy:latency_budget:burn_rate6h", "legendFormat": "{{service}} 6h", "refId": "B"}
+      ],
+      "title": "延迟错误预算燃烧率",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
+      "fieldConfig": {"defaults": {"color": {"mode": "palette-classic"}, "custom": {"drawStyle": "line", "lineWidth": 2}, "unit": "percentunit"}, "overrides": []},
+      "gridPos": {"h": 8, "w": 24, "x": 0, "y": 23},
+      "id": 8,
+      "options": {"legend": {"displayMode": "table", "placement": "right"}},
+      "targets": [{"expr": "1 - wordbuddy:error_budget:burn_rate1d * 0.0001", "legendFormat": "{{service}} remaining (1d)", "refId": "A"}],
+      "title": "年度错误预算消耗进度",
+      "type": "timeseries"
+    }
+  ],
+  "refresh": "30s",
+  "schemaVersion": 38,
+  "style": "dark",
+  "tags": ["wordbuddy", "slo", "availability"],
+  "templating": {
+    "list": [
+      {"name": "DS_PROMETHEUS", "type": "datasource", "query": "prometheus", "current": {"text": "Prometheus", "value": "Prometheus"}},
+      {"name": "service", "type": "query", "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"}, "query": "label_values(wordbuddy:request_success:ratio_rate5m, service)", "refresh": 2, "includeAll": true, "multi": true, "current": {"text": "All", "value": "$__all"}}
+    ]
+  },
+  "time": {"from": "now-6h", "to": "now"},
+  "timezone": "browser",
+  "title": "SLO 可用性 99.999%",
+  "uid": "slo-availability",
+  "version": 1
+}

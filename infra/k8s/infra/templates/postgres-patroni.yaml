@@ -1,0 +1,186 @@
+{{/*
+PostgreSQL via Patroni — 3 节点跨 AZ, 同步复制, 主从自动故障切换。
+生产推荐 Zalando postgres-operator (Patroni + Spilo 镜像)。本清单为
+兜底 HA Manifest: 一个 StatefulSet + master/replica 两套 Service。
+
+注意: 完整 Patroni 依赖 etcd/DCS 选主。此处给出 Pod 规约与高可用调度
+策略；选主后端请在部署时通过 ETCD_CLUSTER 或 operator 注入。
+*/}}
+{{- if .Values.patroni.enabled }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: wordbuddy-patroni
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: wordbuddy-patroni
+spec:
+  minAvailable: {{ .Values.patroni.pdb.minAvailable }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: wordbuddy-patroni
+---
+# master Service — Patroni 通过 label role=master 选主，仅指向 leader Pod
+apiVersion: v1
+kind: Service
+metadata:
+  name: wordbuddy-patroni-master
+  labels:
+    app.kubernetes.io/name: wordbuddy-patroni
+spec:
+  type: ClusterIP
+  ports:
+    - name: pg
+      port: {{ .Values.patroni.port }}
+      targetPort: 5432
+    - name: patroni-api
+      port: 8008
+      targetPort: 8008
+  selector:
+    app.kubernetes.io/name: wordbuddy-patroni
+    role: master
+---
+# replicas Service — 读副本负载均衡
+apiVersion: v1
+kind: Service
+metadata:
+  name: wordbuddy-patroni-replicas
+  labels:
+    app.kubernetes.io/name: wordbuddy-patroni
+spec:
+  type: ClusterIP
+  ports:
+    - name: pg
+      port: {{ .Values.patroni.port }}
+      targetPort: 5432
+  selector:
+    app.kubernetes.io/name: wordbuddy-patroni
+    role: replica
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: wordbuddy-patroni
+  labels:
+    app.kubernetes.io/name: wordbuddy-patroni
+    app.kubernetes.io/part-of: wordbuddy-infra
+spec:
+  serviceName: wordbuddy-patroni
+  replicas: {{ .Values.patroni.replicas }}
+  podManagementPolicy: OrderedReady
+  updateStrategy:
+    type: RollingUpdate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: wordbuddy-patroni
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: wordbuddy-patroni
+        app.kubernetes.io/part-of: wordbuddy-infra
+    spec:
+      serviceAccountName: wordbuddy-patroni
+      {{- with .Values.global.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      terminationGracePeriodSeconds: 120
+      affinity:
+        podAntiAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - labelSelector:
+                matchLabels:
+                  app.kubernetes.io/name: wordbuddy-patroni
+              topologyKey: topology.kubernetes.io/zone
+      topologySpreadConstraints:
+        {{- range .Values.topologySpreadConstraints }}
+        - maxSkew: {{ .maxSkew }}
+          topologyKey: {{ .topologyKey }}
+          whenUnsatisfiable: {{ .whenUnsatisfiable }}
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: wordbuddy-patroni
+        {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 999
+        runAsGroup: 999
+        fsGroup: 999
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: patroni
+          image: {{ .Values.patroni.spiloImage }}
+          imagePullPolicy: IfNotPresent
+          ports:
+            - { name: pg, containerPort: 5432 }
+            - { name: api, containerPort: 8008 }
+          env:
+            - name: SCOPE
+              value: wordbuddy
+            - name: PGUSER
+              value: {{ .Values.patroni.superuser }}
+            - name: PGPASSWORD
+              valueFrom:
+                secretKeyRef: { name: wordbuddy-patroni-secrets, key: superuser-password }
+            - name: PATRONI_KUBERNETES_USE_ENDPOINTS
+              value: "true"
+            - name: PATRONI_KUBERNETES_LABELS
+              value: "{app.kubernetes.io/name: wordbuddy-patroni}"
+            - name: PATRONI_SUPERUSER_USERNAME
+              value: {{ .Values.patroni.superuser }}
+            - name: PATRONI_SUPERUSER_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: wordbuddy-patroni-secrets, key: superuser-password }
+            - name: PATRONI_REPLICATION_USERNAME
+              value: replicator
+            - name: PATRONI_REPLICATION_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: wordbuddy-patroni-secrets, key: replication-password }
+            # 同步复制 (synchronous_replication: true => 同步模式, RPO=0)
+            {{- if .Values.patroni.synchronousReplication }}
+            - name: PATRONI_SYNCHRONOUS_MODE
+              value: "true"
+            - name: PATRONI_SYNCHRONOUS_MODE_STRICT
+              value: "true"
+            {{- end }}
+          readinessProbe:
+            httpGet:
+              path: /readiness
+              port: 8008
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /liveness
+              port: 8008
+            initialDelaySeconds: 60
+            periodSeconds: 20
+            timeoutSeconds: 5
+          resources:
+            {{- toYaml .Values.patroni.resources | nindent 12 }}
+          volumeMounts:
+            - { name: pgdata, mountPath: /home/postgres/pgdata }
+            - { name: wal, mountPath: /home/postgres/wal }
+  volumeClaimTemplates:
+    - metadata:
+        name: pgdata
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        storageClassName: {{ .Values.global.storageClass }}
+        resources:
+          requests:
+            storage: {{ .Values.patroni.storage }}
+    - metadata:
+        name: wal
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        storageClassName: {{ .Values.global.storageClass }}
+        resources:
+          requests:
+            storage: 20Gi
+{{- end }}

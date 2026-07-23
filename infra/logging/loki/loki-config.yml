@@ -1,0 +1,176 @@
+# 词伴 WordBuddy - Loki 配置 (单机开发模式; 生产应集群部署)
+# 等保要求: 审计日志保留 6 个月 (4320h), 普通日志保留可短
+auth_enabled: false
+
+server:
+  http_listen_port: 3100
+  grpc_listen_port: 9096
+  log_level: info
+  http_server_read_timeout: 30s
+  http_server_write_timeout: 30s
+
+# 公共 ring (单机也保留, 生产切换 memberlist)
+common:
+  instance_addr: 127.0.0.1
+  path_prefix: /loki
+  storage:
+    filesystem:
+      chunks_directory: /loki/chunks
+      rules_directory: /loki/rules
+  replication_factor: 1
+  ring:
+    kvstore:
+      store: inmemory
+    # 生产环境:
+    # store: memberlist
+
+# 成员列表 (生产集群)
+# memberlist:
+#   join_members: ["loki-0.loki-gossip", "loki-1.loki-gossip", "loki-2.loki-gossip"]
+#   dead_node_reclaim_time: 30s
+#   gossip_to_dead_nodes_time: 2m
+
+# Schema: boltdb-shipper (对象存储为 filesystem, 生产可切 S3/MinIO)
+schema_config:
+  configs:
+    - from: 2024-01-01
+      store: tsdb
+      object_store: filesystem
+      schema: v13
+      index:
+        prefix: index_
+        period: 24h
+    # 兼容旧 schema (boltdb-shipper)
+    - from: 2020-01-01
+      store: boltdb-shipper
+      object_store: filesystem
+      schema: v12
+      index:
+        prefix: index_
+        period: 24h
+
+storage_config:
+  filesystem:
+    directory: /loki/storage
+  boltdb_shipper:
+    active_index_directory: /loki/boltdb-shipper-active
+    cache_location: /loki/boltdb-shipper-cache
+    cache_ttl: 24h
+    shared_store: filesystem
+  tsdb_shipper:
+    active_index_directory: /loki/tsdb-shipper-active
+    cache_location: /loki/tsdb-shipper-cache
+    cache_ttl: 24h
+
+ingester:
+  lifecycler:
+    join_after: 0s
+    final_sleep: 0s
+    num_tokens: 512
+    ring:
+      kvstore:
+        store: inmemory
+      replication_factor: 1
+    # 生产:
+    # interface_names: ["eth0"]
+  chunk_idle_period: 30m
+  chunk_target_size: 1572864
+  max_chunk_age: 2h
+  chunk_retain_period: 30s
+  max_transfer_retries: 0
+  wal:
+    enabled: true
+    dir: /loki/wal
+  # 并发
+  parallelise_chunks: true
+
+limits_config:
+  # 全局保留 (兜底): 6 个月
+  retention_period: 4320h
+  # 摄入限制
+  ingestion_rate_mb: 16
+  ingestion_burst_size_mb: 32
+  # 查询限制
+  max_query_series: 5000
+  max_query_parallelism: 16
+  max_query_length: 721h
+  cardinality_limit: 100000
+  # 拒绝旧数据
+  reject_old_samples: true
+  reject_old_samples_max_age: 168h
+  # 分片
+  split_queries_by_interval: 15m
+  # 标签限制
+  max_label_name_length: 1024
+  max_label_value_length: 20480
+  max_label_names_per_series: 30
+  # 流式保留 (per-tenant / per-stream retention)
+  # 关键: 审计日志 log_type=audit 保留 6 个月 (4320h), 普通日志可更短
+  retention_stream:
+    - selector: '{log_type="audit"}'
+      priority: 100
+      period: 4320h   # 6 个月 - 等保合规
+    - selector: '{log_type="access"}'
+      priority: 80
+      period: 2160h   # 3 个月
+    - selector: '{log_type="error"}'
+      priority: 70
+      period: 2160h   # 3 个月
+    - selector: '{log_type="application"}'
+      priority: 50
+      period: 720h    # 1 个月
+    - selector: '{log_type="debug"}'
+      priority: 10
+      period: 168h    # 7 天
+
+# Compactor - 启用保留删除
+compactor:
+  working_directory: /loki/compactor
+  compaction_interval: 10m
+  retention_enabled: true
+  retention_delete_delay: 2h
+  retention_delete_worker_count: 150
+  delete_request_store: filesystem
+  # 生产环境共享存储:
+  # shared_store: filesystem
+
+# Ruler (告警规则, 可选)
+ruler:
+  storage:
+    type: local
+    local:
+      directory: /loki/rules
+  rule_path: /loki/rules-temp
+  alertmanager_url: http://alertmanager:9093
+  ring:
+    kvstore:
+      store: inmemory
+  enable_api: true
+
+# 前端查询调度
+frontend:
+  max_outstanding_per_tenant: 4096
+  compress_responses: true
+
+frontend_worker:
+  frontend_address: 127.0.0.1:9096
+  grpc_client_config:
+    max_recv_msg_size: 104857600
+
+query_range:
+  align_queries_with_step: true
+  max_retries: 5
+  split_queries_by_interval: 15m
+  cache_results: true
+  results_cache:
+    cache:
+      embedded_cache:
+        enabled: true
+        max_size_mb: 100
+
+chunk_store:
+  max_look_back_period: 4320h
+
+# 分析器 (无)
+# analytics:
+#   reporting_enabled: false

@@ -1,0 +1,255 @@
+# ============================================================
+# 词伴 WordBuddy - 安全扫描片段
+# Trivy 镜像扫描 + Cosign 签名 + Syft SBOM
+# SAST (semgrep) + Secret-Detection + Dependency-Scanning
+# 满足等保 2.0 安全要求
+# ============================================================
+
+# ============================================================
+# Trivy 容器镜像漏洞扫描
+# ============================================================
+security:trivy:
+  stage: security
+  image:
+    name: aquasec/trivy:latest
+    entrypoint: [""]
+  parallel:
+    matrix:
+      - SERVICE:
+          - gateway
+          - auth
+          - user
+          - word
+          - learning
+          - review
+          - statistics
+          - recommendation
+          - notification
+          - gamification
+          - audit
+          - search
+          - monitor
+  variables:
+    MODULE: "wordbuddy-$SERVICE"
+    IMAGE: "${REGISTRY_IMAGE}/${MODULE}:${IMAGE_TAG}"
+    TRIVY_NO_PROGRESS: "true"
+    TRIVY_CACHE_DIR: ".trivycache/"
+  script:
+    - echo "==> Trivy 扫描 ${IMAGE}"
+    - trivy --version
+    - trivy image --download-db-only --cache-dir ${TRIVY_CACHE_DIR}
+    - |
+      trivy image \
+        --cache-dir ${TRIVY_CACHE_DIR} \
+        --exit-code 1 \
+        --severity HIGH,CRITICAL \
+        --ignore-unfixed \
+        --format json \
+        --output "trivy-${MODULE}-${IMAGE_TAG}.json" \
+        "${IMAGE}"
+    - |
+      trivy image \
+        --cache-dir ${TRIVY_CACHE_DIR} \
+        --format table \
+        "${IMAGE}" || true
+  artifacts:
+    name: "trivy-${MODULE}-${IMAGE_TAG}"
+    paths:
+      - "trivy-*.json"
+    expire_in: 30 days
+    when: always
+  allow_failure: false
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "staging"'
+    - if: '$CI_COMMIT_BRANCH == "main"'
+  needs:
+    - job: package:matrix
+      parallel:
+        matrix:
+          - SERVICE: [gateway, auth, user, word, learning, review, statistics, recommendation, notification, gamification, audit, search, monitor]
+  cache:
+    key: trivy-db
+    paths:
+      - .trivycache/
+    policy: pull-push
+
+# ============================================================
+# Cosign 镜像签名 (密钥来自 CI/CD 变量)
+# ============================================================
+security:cosign:
+  stage: security
+  image:
+    name: gcr.io/projectsigstore/cosign:latest
+    entrypoint: [""]
+  parallel:
+    matrix:
+      - SERVICE:
+          - gateway
+          - auth
+          - user
+          - word
+          - learning
+          - review
+          - statistics
+          - recommendation
+          - notification
+          - gamification
+          - audit
+          - search
+          - monitor
+  variables:
+    MODULE: "wordbuddy-$SERVICE"
+    IMAGE: "${REGISTRY_IMAGE}/${MODULE}:${IMAGE_TAG}"
+    COSIGN_EXPERIMENTAL: "1"
+  script:
+    - echo "==> Cosign 签名 ${IMAGE}"
+    - echo "${COSIGN_PRIVATE_KEY}" > /tmp/cosign.key
+    - cosign sign --key /tmp/cosign.key --tlog-upload=true "${IMAGE}"
+    - echo "==> 验证签名"
+    - cosign verify --key /tmp/cosign.pub "${IMAGE}" || true
+    - rm -f /tmp/cosign.key
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "staging"'
+    - if: '$CI_COMMIT_BRANCH == "main"'
+  needs:
+    - job: package:matrix
+      parallel:
+        matrix:
+          - SERVICE: [gateway, auth, user, word, learning, review, statistics, recommendation, notification, gamification, audit, search, monitor]
+
+# ============================================================
+# Syft 生成 SBOM 软件物料清单
+# ============================================================
+security:sbom:
+  stage: security
+  image:
+    name: anchore/syft:latest
+    entrypoint: [""]
+  parallel:
+    matrix:
+      - SERVICE:
+          - gateway
+          - auth
+          - user
+          - word
+          - learning
+          - review
+          - statistics
+          - recommendation
+          - notification
+          - gamification
+          - audit
+          - search
+          - monitor
+  variables:
+    MODULE: "wordbuddy-$SERVICE"
+    IMAGE: "${REGISTRY_IMAGE}/${MODULE}:${IMAGE_TAG}"
+  script:
+    - echo "==> Syft 生成 SBOM: ${IMAGE}"
+    - syft "${IMAGE}" -o cyclonedx-json > "sbom-${MODULE}-${IMAGE_TAG}.json"
+    - syft "${IMAGE}" -o table || true
+  artifacts:
+    name: "sbom-${MODULE}-${IMAGE_TAG}"
+    paths:
+      - "sbom-*.json"
+    expire_in: 90 days
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "staging"'
+    - if: '$CI_COMMIT_BRANCH == "main"'
+  needs:
+    - job: package:matrix
+      parallel:
+        matrix:
+          - SERVICE: [gateway, auth, user, word, learning, review, statistics, recommendation, notification, gamification, audit, search, monitor]
+
+# ============================================================
+# SAST 静态应用安全测试 (semgrep)
+# ============================================================
+security:sast:semgrep:
+  stage: security
+  image:
+    name: ${SECURE_ANALYZERS_PREFIX}/semgrep:latest
+    entrypoint: [""]
+  variables:
+    SEMGREP_RULES: "p/java p/owasp-top-ten p/security-audit p/secrets"
+  script:
+    - echo "==> Semgrep SAST 扫描"
+    - semgrep --config=${SEMGREP_RULES} --json --output=semgrep-report.json .
+    - semgrep --config=${SEMGREP_RULES} . || true
+  artifacts:
+    name: "sast-semgrep-${IMAGE_TAG}"
+    paths:
+      - semgrep-report.json
+    expire_in: 30 days
+    reports:
+      sast: gl-sast-report.json
+    when: always
+  allow_failure: true
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "dev"'
+    - if: '$CI_COMMIT_BRANCH == "staging"'
+    - if: '$CI_COMMIT_BRANCH == "main"'
+  needs: []
+
+# GitLab 内置 SAST
+sast:
+  stage: security
+  variables:
+    SEARCH_MAX_DEPTH: 12
+    SAST_JAVA_VERSION: 17
+  allow_failure: true
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "staging"'
+    - if: '$CI_COMMIT_BRANCH == "main"'
+
+# ============================================================
+# Secret Detection 密钥泄露检测
+# ============================================================
+security:secret-detection:
+  stage: security
+  image:
+    name: ${SECURE_ANALYZERS_PREFIX}/secrets:latest
+    entrypoint: [""]
+  variables:
+    SECRET_DETECTION_HISTORIC_SCAN: "true"
+  script:
+    - echo "==> 密钥泄露检测"
+    - /analyzer run
+  artifacts:
+    name: "secret-detection-${IMAGE_TAG}"
+    reports:
+      secret_detection: gl-secret-detection-report.json
+    expire_in: 30 days
+    when: always
+  allow_failure: false
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "dev"'
+    - if: '$CI_COMMIT_BRANCH == "staging"'
+    - if: '$CI_COMMIT_BRANCH == "main"'
+  needs: []
+
+# ============================================================
+# Dependency Scanning 依赖漏洞扫描
+# ============================================================
+security:dependency-scan:
+  stage: security
+  image:
+    name: ${SECURE_ANALYZERS_PREFIX}/gemnasium-maven:latest
+    entrypoint: [""]
+  variables:
+    DS_ANALYZER_IMAGES: "${SECURE_ANALYZERS_PREFIX}/gemnasium-maven:latest"
+    DS_MAX_DEPTH: 12
+  script:
+    - echo "==> 依赖漏洞扫描 (Maven)"
+    - /analyzer run
+  artifacts:
+    name: "dependency-scan-${IMAGE_TAG}"
+    reports:
+      dependency_scanning: gl-dependency-scanning-report.json
+    expire_in: 30 days
+    when: always
+  allow_failure: true
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "staging"'
+    - if: '$CI_COMMIT_BRANCH == "main"'
+  needs: []

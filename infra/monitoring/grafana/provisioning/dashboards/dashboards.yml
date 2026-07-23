@@ -1,0 +1,16 @@
+# 词伴 WordBuddy - Grafana 仪表盘 provisioning
+apiVersion: 1
+
+providers:
+  - name: wordbuddy-dashboards
+    orgId: 1
+    folder: WordBuddy
+    folderUid: wordbuddy
+    type: file
+    disableDeletion: false
+    allowUiUpdates: true
+    updateIntervalSeconds: 30
+    options:
+      # 仪表盘 JSON 文件目录 (容器内挂载点)
+      path: /var/lib/grafana/dashboards
+      foldersFromFilesStructure: true

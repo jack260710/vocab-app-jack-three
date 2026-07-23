@@ -1,0 +1,263 @@
+server:
+  port: 8110
+  shutdown: graceful
+  tomcat:
+    threads:
+      max: 400
+      min-spare: 50
+    accept-count: 200
+    max-connections: 10000
+    connection-timeout: 5000
+
+spring:
+  application:
+    name: notify-service
+  main:
+    allow-bean-definition-overriding: true
+  jackson:
+    date-format: yyyy-MM-dd HH:mm:ss
+    time-zone: GMT+8
+    default-property-inclusion: non_null
+
+  # ===== PostgreSQL + HikariCP（Loop: DB 池打满拒绝）=====
+  datasource:
+    url: jdbc:postgresql://pg:5432/wordbuddy_notify?reWriteBatchedInserts=true&ApplicationName=notify-service
+    username: ${PG_USER:wordbuddy}
+    password: ${PG_PASS:wordbuddy}
+    driver-class-name: org.postgresql.Driver
+    hikari:
+      maximum-pool-size: 50
+      minimum-idle: 10
+      connection-timeout: 3000
+      max-lifetime: 1800000
+      leak-detection-threshold: 30000
+      idle-timeout: 600000
+      validation-timeout: 1000
+      connection-test-query: SELECT 1
+      auto-commit: false
+      pool-name: wordbuddy-notify-hikari
+
+  # ===== Redis 集群（Loop: 集群脑裂）=====
+  data:
+    redis:
+      password: ${REDIS_PASSWORD:}
+      timeout: 3000ms
+      connect-timeout: 2000ms
+      cluster:
+        nodes: ${REDIS_NODES:redis-node-0:6379,redis-node-1:6379,redis-node-2:6379,redis-node-3:6379,redis-node-4:6379,redis-node-5:6379}
+        max-redirects: 3
+        topology-refresh: true
+      lettuce:
+        cluster:
+          refresh:
+            adaptive: true
+            period: 60s
+          read-from: MASTER_PREFERRED
+        pool:
+          max-active: 100
+          max-idle: 20
+          min-idle: 5
+          max-wait: 2000ms
+        shutdown-timeout: 200ms
+
+  # ===== Kafka（Loop: 重试 + DLQ）=====
+  kafka:
+    bootstrap-servers: ${KAFKA_SERVERS:kafka:9092}
+    producer:
+      acks: all
+      retries: 3
+      enable-idempotence: true
+      max-in-flight-requests-per-connection: 5
+      transaction-id-prefix: ${spring.application.name}-tx
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.StringSerializer
+      properties:
+        linger.ms: 10
+        batch.size: 32768
+        compression.type: lz4
+        delivery.timeout.ms: 120000
+        request.timeout.ms: 30000
+    consumer:
+      group-id: ${spring.application.name}-group
+      auto-offset-reset: earliest
+      enable-auto-commit: false
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      properties:
+        isolation.level: read_committed
+        max.poll.records: 500
+        max.poll.interval.ms: 300000
+        session.timeout.ms: 45000
+        heartbeat.interval.ms: 15000
+        retry.topic.enable: true
+        dlt.topic.enable: true
+    listener:
+      ack-mode: record
+      concurrency: 3
+      missing-topics-fatal: false
+
+  cloud:
+    sentinel:
+      eager: true
+      transport:
+        dashboard: ${SENTINEL_DASHBOARD:sentinel:8858}
+        port: ${SENTINEL_CLIENT_PORT:8719}
+      datasource:
+        flow:
+          nacos:
+            server-addr: ${NACOS_SERVER_ADDR:nacos:8848}
+            namespace: ${NACOS_NAMESPACE:prod}
+            group-id: ${NACOS_GROUP:WORDBUDDY_GROUP}
+            data-id: notify-service-flow.json
+            rule-type: flow
+        degrade:
+          nacos:
+            server-addr: ${NACOS_SERVER_ADDR:nacos:8848}
+            namespace: ${NACOS_NAMESPACE:prod}
+            group-id: ${NACOS_GROUP:WORDBUDDY_GROUP}
+            data-id: notify-service-degrade.json
+            rule-type: degrade
+    nacos:
+      discovery:
+        fail-fast: false
+        namespace: ${NACOS_NAMESPACE:prod}
+
+mybatis-plus:
+  mapper-locations: classpath*:mapper/**/*.xml
+  type-aliases-package: com.wordbuddy.notify.entity
+  global-config:
+    db-config:
+      id-type: assign_id
+      logic-delete-field: deleted
+      logic-delete-value: 1
+      logic-not-delete-value: 0
+      table-prefix: t_
+    banner: false
+  configuration:
+    map-underscore-to-camel-case: true
+    default-statement-timeout: 10
+    cache-enabled: false
+
+resilience4j:
+  circuitbreaker:
+    configs:
+      default:
+        register-health-indicator: true
+        sliding-window-type: count_based
+        sliding-window-size: 100
+        minimum-number-of-calls: 20
+        failure-rate-threshold: 50
+        slow-call-rate-threshold: 60
+        slow-call-duration-threshold: 3s
+        wait-duration-in-open-state: 10s
+        permitted-number-of-calls-in-half-open-state: 10
+        automatic-transition-from-open-to-half-open-enabled: true
+    instances:
+      downstream:
+        base-config: default
+  bulkhead:
+    configs:
+      default:
+        max-concurrent-calls: 50
+        max-wait-duration: 500ms
+    instances:
+      downstream:
+        base-config: default
+  thread-pool-bulkhead:
+    configs:
+      default:
+        max-thread-pool-size: 50
+        core-thread-pool-size: 10
+        queue-capacity: 200
+        keep-alive-duration: 20s
+    instances:
+      downstream:
+        base-config: default
+  timelimiter:
+    configs:
+      default:
+        timeout-duration: 5s
+        cancel-running-future: true
+    instances:
+      downstream:
+        base-config: default
+  retry:
+    configs:
+      default:
+        max-attempts: 4
+        interval-function:
+          exponential-backoff:
+            initial-interval: 1s
+            multiplier: 2.0
+            randomization-factor: 0.5
+        retry-exceptions:
+          - java.io.IOException
+          - java.util.concurrent.TimeoutException
+          - org.springframework.web.client.ResourceAccessException
+    instances:
+      downstream:
+        base-config: default
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus,metrics
+      base-path: /actuator
+  endpoint:
+    health:
+      show-details: always
+      probes:
+        enabled: true
+      group:
+        liveness:
+          include: livenessState
+        readiness:
+          include: readinessState,db,redisCluster
+  health:
+    redis:
+      enabled: true
+  metrics:
+    tags:
+      application: ${spring.application.name}
+    distribution:
+      percentiles-histogram:
+        http.server.requests: true
+      percentiles:
+        http.server.requests: 0.5,0.9,0.99
+
+wordbuddy:
+  jwt:
+    header: Authorization
+    access-ttl: 15m
+    refresh-ttl: 7d
+  signature:
+    verify-gateway: false
+  db:
+    queue-capacity: 200
+    acquire-timeout-ms: 3000
+  redis:
+    topology-refresh-periodic: 60s
+    topology-refresh-adaptive: true
+    nodes: ${REDIS_NODES:}
+  sentinel:
+    nacos:
+      server-addr: ${NACOS_SERVER_ADDR:nacos:8848}
+      namespace: ${NACOS_NAMESPACE:prod}
+      group: ${NACOS_GROUP:WORDBUDDY_GROUP}
+      flow-data-id: notify-service-flow.json
+      degrade-data-id: notify-service-degrade.json
+
+secrets:
+  jwt-secret: ${JWT_SECRET:}
+  aes-key: ${AES_KEY:}
+  hmac-secret: ${HMAC_SECRET:}
+  bcrypt-pepper: ${BCRYPT_PEPPER:}
+
+logging:
+  pattern:
+    level: "%5p [${spring.application.name},%X{traceId:-}]"
+  level:
+    com.wordbuddy: INFO
+    org.springframework: WARN
+    com.zaxxer.hikari: WARN

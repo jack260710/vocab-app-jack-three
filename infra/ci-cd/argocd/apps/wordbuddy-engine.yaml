@@ -1,0 +1,58 @@
+# ============================================================
+# 词伴 WordBuddy - Engine 记忆引擎服务应用
+# 发布策略: canary (SM-2 记忆引擎/复习调度，渐进灰度验证调度正确性)
+# ============================================================
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: wordbuddy-engine
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+  annotations:
+    wordbuddy.io/service: engine
+    wordbuddy.io/rollout-strategy: canary
+spec:
+  project: wordbuddy
+  source:
+    repoURL: git@gitlab.wordbuddy.internal:wordbuddy/wordbuddy-platform.git
+    targetRevision: main
+    path: infra/k8s/wordbuddy
+    helm:
+      valueFiles:
+        - values.yaml
+      parameters:
+        - name: global.imageTag
+          value: latest
+        - name: services.engine.strategy
+          value: canary
+  destination:
+    server: https://k8s-api.wordbuddy.internal:6443
+    namespace: wordbuddy-prod
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+      allowEmpty: false
+    managedNamespaceMetadata:
+      labels:
+        app.kubernetes.io/part-of: wordbuddy
+        security.wordbuddy.io/compliance: dengbao-4.0
+    syncOptions:
+      - CreateNamespace=true
+      - PrunePropagationPolicy=foreground
+      - PruneLast=true
+      - RespectIgnoreDifferences=true
+      - ApplyOutOfSyncOnly=true
+      - ServerSideApply=true
+    retry:
+      limit: 5
+      backoff:
+        duration: 10s
+        factor: 2
+        maxDuration: 5m
+  ignoreDifferences:
+    - group: argoproj.io
+      kind: Rollout
+      jsonPointers:
+        - /status

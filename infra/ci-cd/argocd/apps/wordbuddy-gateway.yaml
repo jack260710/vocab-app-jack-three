@@ -1,0 +1,61 @@
+# ============================================================
+# 词伴 WordBuddy - Gateway API 网关应用
+# 源: 统一伞图 infra/k8s/wordbuddy，通过 Helm 参数选择本服务
+# 发布策略: canary (网关为流量入口，渐进灰度 10/30/50/100%)
+# 金丝雀门控: Argo Rollouts AnalysisTemplate (5xx<0.1% / p99<300ms)
+# ============================================================
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: wordbuddy-gateway
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+  annotations:
+    wordbuddy.io/service: gateway
+    wordbuddy.io/rollout-strategy: canary
+spec:
+  project: wordbuddy
+  source:
+    repoURL: git@gitlab.wordbuddy.internal:wordbuddy/wordbuddy-platform.git
+    targetRevision: main
+    path: infra/k8s/wordbuddy
+    helm:
+      valueFiles:
+        - values.yaml
+        # 生产环境可用 values-gateway.yaml 覆盖，仅启用本服务以做单服务隔离发布
+      parameters:
+        - name: global.imageTag
+          value: latest
+        - name: services.gateway.strategy
+          value: canary
+  destination:
+    server: https://k8s-api.wordbuddy.internal:6443
+    namespace: wordbuddy-prod
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+      allowEmpty: false
+    managedNamespaceMetadata:
+      labels:
+        app.kubernetes.io/part-of: wordbuddy
+        security.wordbuddy.io/compliance: dengbao-4.0
+    syncOptions:
+      - CreateNamespace=true
+      - PrunePropagationPolicy=foreground
+      - PruneLast=true
+      - RespectIgnoreDifferences=true
+      - ApplyOutOfSyncOnly=true
+      - ServerSideApply=true
+    retry:
+      limit: 5
+      backoff:
+        duration: 10s
+        factor: 2
+        maxDuration: 5m
+  ignoreDifferences:
+    - group: argoproj.io
+      kind: Rollout
+      jsonPointers:
+        - /status

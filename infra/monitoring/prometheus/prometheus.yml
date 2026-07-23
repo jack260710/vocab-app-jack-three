@@ -1,0 +1,501 @@
+# 词伴 WordBuddy - Prometheus 主配置
+# 12 微服务 + gateway + 基础设施 (PG/Patroni, Redis Cluster, Kafka, ES, MinIO)
+global:
+  scrape_interval: 15s
+  scrape_timeout: 10s
+  evaluation_interval: 15s
+  external_labels:
+    cluster: wordbuddy-primary
+    environment: production
+    region: cn-east-1
+
+# TSDB 长期存储: 30 天本地保留
+storage:
+  tsdb:
+    out_of_order_time_window: 30m
+    retention:
+      time: 30d
+      size: 200GB
+    wal_compression: true
+
+# 告警规则文件
+rule_files:
+  - /etc/prometheus/rules/*.yml
+
+# Alertmanager 路由
+alerting:
+  alert_relabel_configs:
+    - target_label: cluster
+      replacement: wordbuddy-primary
+  alertmanagers:
+    - static_configs:
+        - targets:
+            - alertmanager:9093
+      # 在多集群/HA 场景下使用 sd_configs 自动发现
+      # - kubernetes_sd_configs:
+      #     - role: endpoints
+      #       namespaces:
+      #         names: [monitoring]
+      #   relabel_configs:
+      #     - source_labels: [__meta_kubernetes_service_name]
+      #       regex: alertmanager
+      #       action: keep
+      timeout: 10s
+      api_version: v2
+
+# 远程长期存储 (Thanos / Mimir) - 默认注释, 启用时取消注释
+# remote_write:
+#   - url: http://thanos-receive:19291/api/v1/receive
+#     remote_timeout: 30s
+#     queue_config:
+#       capacity: 10000
+#       max_shards: 200
+#       max_samples_per_send: 2000
+#     write_relabel_configs:
+#       - source_labels: [__name__]
+#         regex: 'go_.*|process_.*'
+#         action: drop
+#   # Mimir 替代方案
+#   - url: http://mimir-distributor:8080/api/v1/push
+#     headers:
+#       X-Scope-OrgID: wordbuddy
+
+scrape_configs:
+  # ============================================================
+  # 微服务 (12 个) - 通过 kubernetes_sd role=pod 自动发现, 过滤 app 标签
+  # 抓取 /actuator/prometheus 端点
+  # ============================================================
+  - job_name: 'kubernetes-service-pods'
+    kubernetes_sd_configs:
+      - role: pod
+        namespaces:
+          names: [wordbuddy, wordbuddy-prod]
+    scheme: http
+    metrics_path: /actuator/prometheus
+    relabel_configs:
+      # 只抓取带 app 标签的 pod
+      - source_labels: [__meta_kubernetes_pod_label_app]
+        regex: '.+'
+        action: keep
+      # 仅抓取 prometheus.io/scrape=true 注解的 pod (可选严格模式)
+      - source_labels: [__meta_kubernetes_pod_annotation_prometheus_io_scrape]
+        regex: 'true'
+        action: keep
+      # 服务名注入 service 标签
+      - source_labels: [__meta_kubernetes_pod_label_app]
+        target_label: service
+      - source_labels: [__meta_kubernetes_pod_label_app]
+        target_label: job
+      # 命名空间
+      - source_labels: [__meta_kubernetes_namespace]
+        target_label: namespace
+      # pod 名
+      - source_labels: [__meta_kubernetes_pod_name]
+        target_label: pod
+      # 自定义端口 (prometheus.io/port)
+      - source_labels: [__meta_kubernetes_pod_annotation_prometheus_io_port, __meta_kubernetes_pod_container_port_number]
+        regex: '(\d+);.*|;(\d+)'
+        target_label: __address__
+        replacement: '${1}${2}'
+      # 自定义路径 (prometheus.io/path)
+      - source_labels: [__meta_kubernetes_pod_annotation_prometheus_io_path]
+        regex: '(.+)'
+        target_label: __metrics_path__
+      # 覆盖端口
+      - source_labels: [__address__, __meta_kubernetes_pod_annotation_prometheus_io_port]
+        regex: '([^:]+)(?::\d+)?;(\d+)'
+        replacement: '$1:$2'
+        target_label: __address__
+    metric_relabel_configs:
+      # 丢弃高基数无用指标
+      - source_labels: [__name__]
+        regex: 'http_server_requests_seconds_bucket.*quantile.*'
+        action: labeldrop
+
+  # 单独为每个核心服务建立显式 job (更明确的服务级抓取, 便于精确控制)
+  - job_name: 'wordbuddy-auth'
+    kubernetes_sd_configs:
+      - role: pod
+        namespaces: [wordbuddy]
+    metrics_path: /actuator/prometheus
+    relabel_configs:
+      - source_labels: [__meta_kubernetes_pod_label_app]
+        regex: 'wordbuddy-auth'
+        action: keep
+      - source_labels: [__meta_kubernetes_pod_name]
+        target_label: pod
+      - target_label: service
+        replacement: auth
+
+  - job_name: 'wordbuddy-user'
+    kubernetes_sd_configs:
+      - role: pod
+        namespaces: [wordbuddy]
+    metrics_path: /actuator/prometheus
+    relabel_configs:
+      - source_labels: [__meta_kubernetes_pod_label_app]
+        regex: 'wordbuddy-user'
+        action: keep
+      - source_labels: [__meta_kubernetes_pod_name]
+        target_label: pod
+      - target_label: service
+        replacement: user
+
+  - job_name: 'wordbuddy-vocabulary'
+    kubernetes_sd_configs:
+      - role: pod
+        namespaces: [wordbuddy]
+    metrics_path: /actuator/prometheus
+    relabel_configs:
+      - source_labels: [__meta_kubernetes_pod_label_app]
+        regex: 'wordbuddy-vocabulary'
+        action: keep
+      - source_labels: [__meta_kubernetes_pod_name]
+        target_label: pod
+      - target_label: service
+        replacement: vocabulary
+
+  - job_name: 'wordbuddy-review'
+    kubernetes_sd_configs:
+      - role: pod
+        namespaces: [wordbuddy]
+    metrics_path: /actuator/prometheus
+    relabel_configs:
+      - source_labels: [__meta_kubernetes_pod_label_app]
+        regex: 'wordbuddy-review'
+        action: keep
+      - source_labels: [__meta_kubernetes_pod_name]
+        target_label: pod
+      - target_label: service
+        replacement: review
+
+  - job_name: 'wordbuddy-schedule'
+    kubernetes_sd_configs:
+      - role: pod
+        namespaces: [wordbuddy]
+    metrics_path: /actuator/prometheus
+    relabel_configs:
+      - source_labels: [__meta_kubernetes_pod_label_app]
+        regex: 'wordbuddy-schedule'
+        action: keep
+      - source_labels: [__meta_kubernetes_pod_name]
+        target_label: pod
+      - target_label: service
+        replacement: schedule
+
+  - job_name: 'wordbuddy-progress'
+    kubernetes_sd_configs:
+      - role: pod
+        namespaces: [wordbuddy]
+    metrics_path: /actuator/prometheus
+    relabel_configs:
+      - source_labels: [__meta_kubernetes_pod_label_app]
+        regex: 'wordbuddy-progress'
+        action: keep
+      - source_labels: [__meta_kubernetes_pod_name]
+        target_label: pod
+      - target_label: service
+        replacement: progress
+
+  - job_name: 'wordbuddy-notification'
+    kubernetes_sd_configs:
+      - role: pod
+        namespaces: [wordbuddy]
+    metrics_path: /actuator/prometheus
+    relabel_configs:
+      - source_labels: [__meta_kubernetes_pod_label_app]
+        regex: 'wordbuddy-notification'
+        action: keep
+      - source_labels: [__meta_kubernetes_pod_name]
+        target_label: pod
+      - target_label: service
+        replacement: notification
+
+  - job_name: 'wordbuddy-ai'
+    kubernetes_sd_configs:
+      - role: pod
+        namespaces: [wordbuddy]
+    metrics_path: /actuator/prometheus
+    relabel_configs:
+      - source_labels: [__meta_kubernetes_pod_label_app]
+        regex: 'wordbuddy-ai'
+        action: keep
+      - source_labels: [__meta_kubernetes_pod_name]
+        target_label: pod
+      - target_label: service
+        replacement: ai
+
+  - job_name: 'wordbuddy-search'
+    kubernetes_sd_configs:
+      - role: pod
+        namespaces: [wordbuddy]
+    metrics_path: /actuator/prometheus
+    relabel_configs:
+      - source_labels: [__meta_kubernetes_pod_label_app]
+        regex: 'wordbuddy-search'
+        action: keep
+      - source_labels: [__meta_kubernetes_pod_name]
+        target_label: pod
+      - target_label: service
+        replacement: search
+
+  - job_name: 'wordbuddy-sync'
+    kubernetes_sd_configs:
+      - role: pod
+        namespaces: [wordbuddy]
+    metrics_path: /actuator/prometheus
+    relabel_configs:
+      - source_labels: [__meta_kubernetes_pod_label_app]
+        regex: 'wordbuddy-sync'
+        action: keep
+      - source_labels: [__meta_kubernetes_pod_name]
+        target_label: pod
+      - target_label: service
+        replacement: sync
+
+  - job_name: 'wordbuddy-stats'
+    kubernetes_sd_configs:
+      - role: pod
+        namespaces: [wordbuddy]
+    metrics_path: /actuator/prometheus
+    relabel_configs:
+      - source_labels: [__meta_kubernetes_pod_label_app]
+        regex: 'wordbuddy-stats'
+        action: keep
+      - source_labels: [__meta_kubernetes_pod_name]
+        target_label: pod
+      - target_label: service
+        replacement: stats
+
+  - job_name: 'wordbuddy-monitor'
+    kubernetes_sd_configs:
+      - role: pod
+        namespaces: [wordbuddy]
+    metrics_path: /actuator/prometheus
+    relabel_configs:
+      - source_labels: [__meta_kubernetes_pod_label_app]
+        regex: 'wordbuddy-monitor'
+        action: keep
+      - source_labels: [__meta_kubernetes_pod_name]
+        target_label: pod
+      - target_label: service
+        replacement: monitor
+
+  # API 网关 (Spring Cloud Gateway)
+  - job_name: 'wordbuddy-gateway'
+    kubernetes_sd_configs:
+      - role: pod
+        namespaces: [wordbuddy]
+    metrics_path: /actuator/prometheus
+    relabel_configs:
+      - source_labels: [__meta_kubernetes_pod_label_app]
+        regex: 'wordbuddy-gateway'
+        action: keep
+      - source_labels: [__meta_kubernetes_pod_name]
+        target_label: pod
+      - target_label: service
+        replacement: gateway
+
+  # ============================================================
+  # 基础设施导出器
+  # ============================================================
+  - job_name: 'postgres-exporter'
+    static_configs:
+      - targets:
+          - postgres-exporter:9187
+        labels:
+          cluster: wordbuddy-primary
+          component: patroni-postgres
+          service: postgres
+    # Patroni leader 节点; 通过 patroni_exporter 暴露 master/replica 状态
+    metric_relabel_configs:
+      - source_labels: [__name__]
+        regex: 'pg_up|pg_replication_lag|pg_stat_replication_.*|patroni_master|patroni_xlog_location|pg_database_size_bytes'
+        action: keep
+
+  - job_name: 'redis-exporter'
+    static_configs:
+      - targets:
+          - redis-exporter:9121
+        labels:
+          cluster: wordbuddy-primary
+          component: redis-cluster
+          service: redis
+    # Redis Cluster 多节点: exporter 通过 REDIS_ADDR 指向集群任意节点
+    metric_relabel_configs:
+      - source_labels: [__name__]
+        regex: 'redis_up|redis_cluster_state|redis_cluster_slots_.*|redis_connected_clients|redis_memory_used_bytes|redis_role'
+        action: keep
+
+  - job_name: 'kafka-exporter'
+    static_configs:
+      - targets:
+          - kafka-exporter:9308
+        labels:
+          cluster: wordbuddy-primary
+          component: kafka
+          service: kafka
+
+  - job_name: 'node-exporter'
+    kubernetes_sd_configs:
+      - role: node
+    relabel_configs:
+      - source_labels: [__address__]
+        regex: '(.*):.*'
+        replacement: '${1}:9100'
+        target_label: __address__
+      - source_labels: [__meta_kubernetes_node_name]
+        target_label: node
+      - target_label: cluster
+        replacement: wordbuddy-primary
+    metric_relabel_configs:
+      - source_labels: [__name__]
+        regex: 'node_cpu_seconds_total|node_memory_Mem.*|node_filesystem_.*|node_disk_.*|node_network_.*|node_load1|node_vmstat_pgmajfault'
+        action: keep
+
+  - job_name: 'kube-state-metrics'
+    static_configs:
+      - targets:
+          - kube-state-metrics.kube-system.svc.cluster.local:8080
+        labels:
+          cluster: wordbuddy-primary
+
+  # Blackbox 探针 - 服务健康检查 + 外部 API
+  - job_name: 'blackbox-http'
+    metrics_path: /probe
+    params:
+      module: [http_2xx]
+    static_configs:
+      - targets:
+          # 12 微服务 + gateway 的 /actuator/health
+          - http://wordbuddy-auth.wordbuddy.svc:8080/actuator/health
+          - http://wordbuddy-user.wordbuddy.svc:8080/actuator/health
+          - http://wordbuddy-vocabulary.wordbuddy.svc:8080/actuator/health
+          - http://wordbuddy-review.wordbuddy.svc:8080/actuator/health
+          - http://wordbuddy-schedule.wordbuddy.svc:8080/actuator/health
+          - http://wordbuddy-progress.wordbuddy.svc:8080/actuator/health
+          - http://wordbuddy-notification.wordbuddy.svc:8080/actuator/health
+          - http://wordbuddy-ai.wordbuddy.svc:8080/actuator/health
+          - http://wordbuddy-search.wordbuddy.svc:8080/actuator/health
+          - http://wordbuddy-sync.wordbuddy.svc:8080/actuator/health
+          - http://wordbuddy-stats.wordbuddy.svc:8080/actuator/health
+          - http://wordbuddy-monitor.wordbuddy.svc:8080/actuator/health
+          - http://wordbuddy-gateway.wordbuddy.svc:8080/actuator/health
+          # 外部公网入口 (HTTPS)
+          - https://api.wordbuddy.cn/actuator/health
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: __param_target
+      - source_labels: [__address__]
+        target_label: target
+      - target_label: __address__
+        replacement: blackbox-exporter:9115
+      # 标记内部/外部
+      - source_labels: [target]
+        regex: '.*\\.svc:.*'
+        target_label: probe_type
+        replacement: internal
+      - source_labels: [target]
+        regex: 'https://.*'
+        target_label: probe_type
+        replacement: external
+
+  # DR 站点可达性 (跨集群网络)
+  - job_name: 'blackbox-dr-reachability'
+    metrics_path: /probe
+    params:
+      module: [http_2xx]
+    static_configs:
+      - targets:
+          - https://dr-api.wordbuddy.cn/actuator/health
+        labels:
+          probe_type: dr-site
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: __param_target
+      - source_labels: [__address__]
+        target_label: target
+      - target_label: __address__
+        replacement: blackbox-exporter:9115
+
+  # 跨 AZ 节点连通性 (ICMP)
+  - job_name: 'blackbox-cross-az-icmp'
+    metrics_path: /probe
+    params:
+      module: [icmp]
+    static_configs:
+      - targets:
+          - 10.10.1.10
+          - 10.10.2.10
+          - 10.20.1.10
+          - 10.20.2.10
+        labels:
+          probe_type: cross-az
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: __param_target
+      - source_labels: [__address__]
+        target_label: target
+      - target_label: __address__
+        replacement: blackbox-exporter:9115
+
+  # TLS 1.3 证书校验
+  - job_name: 'blackbox-tls'
+    metrics_path: /probe
+    params:
+      module: [tls_connect]
+    static_configs:
+      - targets:
+          - api.wordbuddy.cn:443
+          - dr-api.wordbuddy.cn:443
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: __param_target
+      - source_labels: [__address__]
+        target_label: target
+      - target_label: __address__
+        replacement: blackbox-exporter:9115
+
+  # Elasticsearch 导出器
+  - job_name: 'elasticsearch-exporter'
+    static_configs:
+      - targets:
+          - elasticsearch-exporter:9108
+        labels:
+          cluster: wordbuddy-primary
+          component: elasticsearch
+          service: elasticsearch
+
+  # MinIO 导出器
+  - job_name: 'minio-exporter'
+    static_configs:
+      - targets:
+          - minio:9000
+        labels:
+          cluster: wordbuddy-primary
+          component: minio
+          service: minio
+    # MinIO Prometheus 抓取端点 (需要 JWT bearer)
+    # bearer_token_file: /etc/secrets/minio-token
+
+  # DR 集群 Prometheus (联邦, 可选)
+  - job_name: 'federate-dr'
+    scrape_interval: 30s
+    honor_labels: true
+    metrics_path: '/federate'
+    params:
+      'match[]':
+        - '{cluster="wordbuddy-dr"}'
+        - '{__name__=~"pg_replication_lag|redis_cluster_state|kafka_consumergroup_lag"}'
+    static_configs:
+      - targets:
+          - prometheus-dr:9090
+        labels:
+          federate_from: wordbuddy-dr
+
+# 自我监控
+  - job_name: 'prometheus-self'
+    static_configs:
+      - targets: ['localhost:9090']
+        labels:
+          cluster: wordbuddy-primary

@@ -1,0 +1,59 @@
+# 词伴 WordBuddy - Grafana 数据源 provisioning
+apiVersion: 1
+
+datasources:
+  - name: Prometheus
+    type: prometheus
+    access: proxy
+    uid: prometheus
+    url: http://prometheus-server.monitoring.svc.cluster.local:9090
+    isDefault: true
+    editable: false
+    jsonData:
+      timeInterval: 15s
+      httpMethod: POST
+      manageAlerts: false
+      # 跨集群联邦查询
+      customQueryParameters: 'max_source_resolution=auto'
+    # 长期存储 Thanos 查询前端 (可选, 启用时切换 url)
+    # url: http://thanos-query:9090
+
+  - name: Loki
+    type: loki
+    access: proxy
+    uid: loki
+    url: http://loki.monitoring.svc.cluster.local:3100
+    isDefault: false
+    editable: false
+    jsonData:
+      maxLines: 1000
+      # 与 Prometheus 数据源关联, 支持日志+指标联动
+      derivedFields:
+        - datasourceUid: prometheus
+          matcherRegex: 'service=(\w+)'
+          name: ServiceMetrics
+          url: '/d/wordbuddy-overview?var-service=$${__value.raw}'
+
+  - name: Elasticsearch
+    type: elasticsearch
+    access: proxy
+    uid: elasticsearch
+    url: http://elasticsearch.logging.svc.cluster.local:9200
+    database: 'wordbuddy-logs-*'
+    jsonData:
+      esVersion: '8.0.0'
+      timeField: '@timestamp'
+      interval: Daily
+      logMessageField: message
+      logLevelField: level
+    editable: false
+
+  - name: Alertmanager
+    type: alertmanager
+    access: proxy
+    uid: alertmanager
+    url: http://alertmanager.monitoring.svc.cluster.local:9093
+    jsonData:
+      implementation: prometheus
+      handleGrafanaManagedAlerts: false
+    editable: false

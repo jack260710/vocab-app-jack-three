@@ -1,0 +1,138 @@
+{
+  "datasource": "file",
+  "service": "admin-service",
+  "app": "wordbuddy-admin",
+  "clusterMode": false,
+  "note": "Admin/backoffice. Strict per-IP limiting; only gateway+admin origin allowed on writes.",
+  "flowRules": [
+    {
+      "resource": "GET:/api/admin/dashboard",
+      "limitApp": "default",
+      "grade": 1,
+      "count": 200,
+      "strategy": 0,
+      "controlBehavior": 0,
+      "clusterMode": false
+    },
+    {
+      "resource": "GET:/api/admin/users",
+      "limitApp": "default",
+      "grade": 1,
+      "count": 200,
+      "strategy": 0,
+      "controlBehavior": 2,
+      "maxQueueingTimeMs": 1000,
+      "clusterMode": false
+    },
+    {
+      "resource": "GET:/api/admin/users/{id}",
+      "limitApp": "default",
+      "grade": 1,
+      "count": 300,
+      "strategy": 0,
+      "controlBehavior": 0,
+      "clusterMode": false
+    },
+    {
+      "resource": "POST:/api/admin/users/{id}/ban",
+      "limitApp": "default",
+      "grade": 1,
+      "count": 50,
+      "strategy": 0,
+      "controlBehavior": 0,
+      "clusterMode": false
+    },
+    {
+      "resource": "POST:/api/admin/content/review",
+      "limitApp": "default",
+      "grade": 1,
+      "count": 100,
+      "strategy": 0,
+      "controlBehavior": 0,
+      "clusterMode": false
+    },
+    {
+      "resource": "POST:/api/admin/sentinel/rules/push",
+      "limitApp": "default",
+      "grade": 1,
+      "count": 20,
+      "strategy": 0,
+      "controlBehavior": 0,
+      "clusterMode": false
+    },
+    {
+      "resource": "POST:/api/admin/announce",
+      "limitApp": "default",
+      "grade": 1,
+      "count": 10,
+      "strategy": 0,
+      "controlBehavior": 0,
+      "clusterMode": false
+    }
+  ],
+  "degradeRules": [
+    {
+      "resource": "GET:/api/admin/users",
+      "grade": 0,
+      "count": 300,
+      "slowRatioThreshold": 1.0,
+      "timeWindow": 10,
+      "minRequestAmount": 5,
+      "statIntervalMs": 1000
+    },
+    {
+      "resource": "GET:/api/admin/dashboard",
+      "grade": 1,
+      "count": 0.5,
+      "timeWindow": 10,
+      "minRequestAmount": 5,
+      "statIntervalMs": 1000
+    },
+    {
+      "resource": "POST:/api/admin/sentinel/rules/push",
+      "grade": 2,
+      "count": 3,
+      "timeWindow": 60,
+      "minRequestAmount": 5,
+      "statIntervalMs": 1000
+    }
+  ],
+  "systemRules": [
+    { "highestSystemLoad": 6, "avgRt": 80, "maxThread": 100, "qps": 800, "highestCpuUsage": 0.7 }
+  ],
+  "authorityRules": [
+    {
+      "resource": "POST:/api/admin/users/{id}/ban",
+      "limitApp": "wordbuddy-gateway",
+      "strategy": 0
+    },
+    {
+      "resource": "POST:/api/admin/content/review",
+      "limitApp": "wordbuddy-gateway",
+      "strategy": 0
+    },
+    {
+      "resource": "POST:/api/admin/sentinel/rules/push",
+      "limitApp": "wordbuddy-gateway",
+      "strategy": 0
+    },
+    {
+      "resource": "POST:/api/admin/announce",
+      "limitApp": "wordbuddy-gateway",
+      "strategy": 0
+    }
+  ],
+  "paramFlowRules": [
+    {
+      "resource": "GET:/api/admin/users",
+      "grade": 1,
+      "count": 30,
+      "paramIdx": 0,
+      "paramFlowItemList": [
+        { "object": "0", "classType": "java.lang.String", "count": 30 }
+      ],
+      "durationInSec": 60,
+      "note": "per-IP admin query: 30/min"
+    }
+  ]
+}

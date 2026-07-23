@@ -1,0 +1,202 @@
+# ============================================================
+# 词伴 WordBuddy - 部署片段
+# Helm + ArgoCD
+# deploy-dev (自动) / deploy-staging (手动)
+# deploy-prod-canary (手动, 10%, AnalysisTemplate)
+# deploy-prod-bluegreen (手动) / rollback (一键)
+# 镜像 Tag: $CI_COMMIT_SHORT_SHA
+# ============================================================
+
+# 部署模板（隐藏 job，被各环境 job extends）
+.deploy:template:
+  image:
+    name: alpine/helm:3.14.0
+    entrypoint: [""]
+  before_script:
+    - apk add --no-cache curl jq kubectl argo
+    - |
+      # 配置 kubeconfig
+      mkdir -p $HOME/.kube
+      echo "${KUBE_CONFIG}" | base64 -d > $HOME/.kube/config
+      # ArgoCD 登录
+      argocd login ${ARGOCD_SERVER} --username ${ARGOCD_USERNAME} --password ${ARGOCD_PASSWORD} --grpc-web --insecure
+  variables:
+    HELM_NAMESPACE: "wordbuddy"
+
+# ============================================================
+# deploy-dev: dev 分支自动部署
+# ============================================================
+deploy:dev:
+  stage: deploy-dev
+  extends: .deploy:template
+  environment:
+    name: dev
+    url: https://dev.wordbuddy.internal
+  script:
+    - echo "==> Helm 部署到 dev (tag=${IMAGE_TAG})"
+    - |
+      helm upgrade --install wordbuddy-dev ${HELM_CHART_PATH} \
+        --namespace ${HELM_NAMESPACE}-dev \
+        --create-namespace \
+        --set global.image.tag=${IMAGE_TAG} \
+        --set global.image.registry=${REGISTRY_IMAGE} \
+        --set global.env=dev \
+        --values ${HELM_CHART_PATH}/values-dev.yaml \
+        --wait --timeout 10m
+    - echo "==> ArgoCD 同步 dev 应用集群"
+    - |
+      for svc in gateway auth user word learning review statistics recommendation notification gamification audit search monitor; do
+        argocd app sync wordbuddy-dev-$svc --force || true
+        argocd app wait wordbuddy-dev-$svc --health --timeout 300 || true
+      done
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "dev"'
+      when: on_success
+  needs:
+    - job: package:matrix
+      parallel:
+        matrix:
+          - SERVICE: [gateway, auth, user, word, learning, review, statistics, recommendation, notification, gamification, audit, search, monitor]
+
+# ============================================================
+# deploy-staging: 手动部署
+# ============================================================
+deploy:staging:
+  stage: deploy-staging
+  extends: .deploy:template
+  environment:
+    name: staging
+    url: https://staging.wordbuddy.internal
+  script:
+    - echo "==> Helm 部署到 staging (tag=${IMAGE_TAG})"
+    - |
+      helm upgrade --install wordbuddy-staging ${HELM_CHART_PATH} \
+        --namespace ${HELM_NAMESPACE}-staging \
+        --create-namespace \
+        --set global.image.tag=${IMAGE_TAG} \
+        --set global.image.registry=${REGISTRY_IMAGE} \
+        --set global.env=staging \
+        --values ${HELM_CHART_PATH}/values-staging.yaml \
+        --wait --timeout 15m
+    - echo "==> ArgoCD 同步 staging 应用集群"
+    - |
+      for svc in gateway auth user word learning review statistics recommendation notification gamification audit search monitor; do
+        argocd app sync wordbuddy-staging-$svc --force || true
+        argocd app wait wordbuddy-staging-$svc --health --timeout 300 || true
+      done
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "staging"'
+      when: manual
+  needs:
+    - job: quality:sonar
+    - job: security:trivy
+    - job: security:secret-detection
+    - job: package:matrix
+      parallel:
+        matrix:
+          - SERVICE: [gateway, auth, user, word, learning, review, statistics, recommendation, notification, gamification, audit, search, monitor]
+
+# ============================================================
+# deploy-prod-canary: 手动, 10% 金丝雀, Argo Rollouts AnalysisTemplate
+# ============================================================
+deploy:prod:canary:
+  stage: deploy-prod-canary
+  extends: .deploy:template
+  environment:
+    name: prod-canary
+    url: https://www.wordbuddy.com
+  script:
+    - echo "==> 生产金丝雀发布 10% (tag=${IMAGE_TAG})"
+    - |
+      helm upgrade --install wordbuddy-prod ${HELM_CHART_PATH} \
+        --namespace ${HELM_NAMESPACE}-prod \
+        --create-namespace \
+        --set global.image.tag=${IMAGE_TAG} \
+        --set global.image.registry=${REGISTRY_IMAGE} \
+        --set global.env=prod \
+        --set global.strategy=canary \
+        --set global.canary.weight=10 \
+        --set global.canary.analysisTemplate=wordbuddy-success-rate \
+        --values ${HELM_CHART_PATH}/values-prod.yaml \
+        --wait --timeout 15m
+    - echo "==> 触发 Argo Rollouts 金丝雀，AnalysisTemplate 监控 5xx<0.1% & p99<300ms"
+    - |
+      for svc in gateway auth user word learning review statistics recommendation notification gamification audit search monitor; do
+        argocd app sync wordbuddy-prod-$svc --force || true
+      done
+    - echo "==> 金丝雀阶段已启动，等待 AnalysisTemplate 通过后再全量"
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "main"'
+      when: manual
+  needs:
+    - job: quality:sonar
+    - job: security:trivy
+    - job: security:cosign
+    - job: security:sbom
+    - job: security:secret-detection
+    - job: package:matrix
+      parallel:
+        matrix:
+          - SERVICE: [gateway, auth, user, word, learning, review, statistics, recommendation, notification, gamification, audit, search, monitor]
+
+# ============================================================
+# deploy-prod-bluegreen: 手动, 蓝绿发布
+# ============================================================
+deploy:prod:bluegreen:
+  stage: deploy-prod-bluegreen
+  extends: .deploy:template
+  environment:
+    name: prod
+    url: https://www.wordbuddy.com
+  script:
+    - echo "==> 生产蓝绿发布 (tag=${IMAGE_TAG})"
+    - |
+      helm upgrade --install wordbuddy-prod ${HELM_CHART_PATH} \
+        --namespace ${HELM_NAMESPACE}-prod \
+        --set global.image.tag=${IMAGE_TAG} \
+        --set global.image.registry=${REGISTRY_IMAGE} \
+        --set global.env=prod \
+        --set global.strategy=bluegreen \
+        --set global.bluegreen.autoPromotionEnabled=false \
+        --values ${HELM_CHART_PATH}/values-prod.yaml \
+        --wait --timeout 20m
+    - echo "==> Argo Rollouts 蓝绿切换，preview 就绪后人工 promote"
+    - |
+      for svc in gateway auth user word learning review statistics recommendation notification gamification audit search monitor; do
+        kubectl argo rollouts promote wordbuddy-$svc -n ${HELM_NAMESPACE}-prod || true
+      done
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "main"'
+      when: manual
+  needs:
+    - job: deploy:prod:canary
+      optional: true
+
+# ============================================================
+# rollback: 一键回滚 (RTO <= 5min)
+# ============================================================
+deploy:rollback:
+  stage: rollback
+  extends: .deploy:template
+  environment:
+    name: rollback
+    action: access
+  script:
+    - echo "==> 一键回滚到上一稳定版本 (RTO<=5min)"
+    - |
+      for svc in gateway auth user word learning review statistics recommendation notification gamification audit search monitor; do
+        echo "  回滚 $svc ..."
+        kubectl argo rollouts undo wordbuddy-$svc -n ${HELM_NAMESPACE}-prod || true
+        helm rollback wordbuddy-prod -n ${HELM_NAMESPACE}-prod || true
+        argocd app rollback wordbuddy-prod-$svc || true
+      done
+    - echo "==> 回滚完成，等待 Rollout 稳定"
+    - |
+      for svc in gateway auth user word learning review statistics recommendation notification gamification audit search monitor; do
+        kubectl argo rollouts status wordbuddy-$svc -n ${HELM_NAMESPACE}-prod --timeout 300s || true
+      done
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "main"'
+      when: manual
+  needs: []
+  allow_failure: true

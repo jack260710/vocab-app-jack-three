@@ -1,0 +1,55 @@
+{{/*
+AnalysisTemplates for Argo Rollouts canary/bluegreen analysis.
+Queries Prometheus for:
+  - 5xx success rate  (must be >= 99.9%, i.e. 5xx ratio < 0.1%)
+  - latency p99       (must be < 300ms)
+Failure of any metric rolls back the rollout automatically.
+*/}}
+---
+apiVersion: argoproj.io/v1alpha1
+kind: AnalysisTemplate
+metadata:
+  name: wordbuddy-success-rate
+  labels:
+    {{- include "wordbuddy.labels" . | nindent 4 }}
+spec:
+  args:
+    - name: service
+      value: ""
+  metrics:
+    - name: success-rate
+      interval: 30s
+      count: 5
+      failureLimit: 2
+      successCondition: result[0] >= 0.999
+      provider:
+        prometheus:
+          address: http://prometheus-server.monitoring:9090
+          query: |
+            sum(rate(http_server_requests_seconds_count{application="{{ "{{args.service}}" }}",status=~"2..|3.."}[2m]))
+            /
+            sum(rate(http_server_requests_seconds_count{application="{{ "{{args.service}}" }}"}[2m]))
+
+---
+apiVersion: argoproj.io/v1alpha1
+kind: AnalysisTemplate
+metadata:
+  name: wordbuddy-latency
+  labels:
+    {{- include "wordbuddy.labels" . | nindent 4 }}
+spec:
+  args:
+    - name: service
+      value: ""
+  metrics:
+    - name: latency-p99
+      interval: 30s
+      count: 5
+      failureLimit: 2
+      successCondition: result[0] < 0.3
+      provider:
+        prometheus:
+          address: http://prometheus-server.monitoring:9090
+          query: |
+            histogram_quantile(0.99,
+              sum(rate(http_server_requests_seconds_bucket{application="{{ "{{args.service}}" }}"}[2m])) by (le))

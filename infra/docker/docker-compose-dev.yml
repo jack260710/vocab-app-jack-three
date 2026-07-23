@@ -1,0 +1,507 @@
+# 词伴 WordBuddy - 本地开发环境
+# 启动: docker compose -f infra/docker/docker-compose-dev.yml --env-file infra/docker/.env up -d
+# 生产环境使用 Patroni + Redis Cluster Operator + Strimzi Kafka，本文件仅供本地开发联调
+version: "3.9"
+
+networks:
+  wordbuddy-net:
+    driver: bridge
+
+volumes:
+  pgdata:
+  redis-node-1-data:
+  redis-node-2-data:
+  redis-node-3-data:
+  redis-node-4-data:
+  redis-node-5-data:
+  redis-node-6-data:
+  kafka-1-data:
+  kafka-2-data:
+  kafka-3-data:
+  nacos-data:
+  es-data:
+  minio-data:
+  prometheus-data:
+  grafana-data:
+  loki-data:
+
+services:
+  # ============================================================
+  # PostgreSQL 15 - 12 个微服务独立库
+  # ============================================================
+  postgres:
+    image: postgres:15
+    container_name: wordbuddy-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_PASSWORD: ${PG_PASS}
+      POSTGRES_USER: postgres
+      TZ: Asia/Shanghai
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./pg-init.sql:/docker-entrypoint-initdb.d/pg-init.sql:ro
+    ports:
+      - "5432:5432"
+    networks: [wordbuddy-net]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d postgres"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  # ============================================================
+  # Redis Cluster - 3 主 3 从 (端口 7000-7005)
+  # ============================================================
+  redis-node-1:
+    image: redis:7
+    container_name: wordbuddy-redis-1
+    restart: unless-stopped
+    command: >
+      redis-server
+      --port 7000
+      --cluster-enabled yes
+      --cluster-config-file nodes.conf
+      --cluster-node-timeout 5000
+      --appendonly yes
+      --cluster-announce-ip 127.0.0.1
+      --cluster-announce-port 7000
+      --cluster-announce-bus-port 17000
+    volumes: [redis-node-1-data:/data]
+    ports: ["7000:7000", "17000:17000"]
+    networks: [wordbuddy-net]
+    healthcheck:
+      test: ["CMD", "redis-cli", "-p", "7000", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  redis-node-2:
+    image: redis:7
+    container_name: wordbuddy-redis-2
+    restart: unless-stopped
+    command: >
+      redis-server
+      --port 7001
+      --cluster-enabled yes
+      --cluster-config-file nodes.conf
+      --cluster-node-timeout 5000
+      --appendonly yes
+      --cluster-announce-ip 127.0.0.1
+      --cluster-announce-port 7001
+      --cluster-announce-bus-port 17001
+    volumes: [redis-node-2-data:/data]
+    ports: ["7001:7001", "17001:17001"]
+    networks: [wordbuddy-net]
+    healthcheck:
+      test: ["CMD", "redis-cli", "-p", "7001", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  redis-node-3:
+    image: redis:7
+    container_name: wordbuddy-redis-3
+    restart: unless-stopped
+    command: >
+      redis-server
+      --port 7002
+      --cluster-enabled yes
+      --cluster-config-file nodes.conf
+      --cluster-node-timeout 5000
+      --appendonly yes
+      --cluster-announce-ip 127.0.0.1
+      --cluster-announce-port 7002
+      --cluster-announce-bus-port 17002
+    volumes: [redis-node-3-data:/data]
+    ports: ["7002:7002", "17002:17002"]
+    networks: [wordbuddy-net]
+    healthcheck:
+      test: ["CMD", "redis-cli", "-p", "7002", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  redis-node-4:
+    image: redis:7
+    container_name: wordbuddy-redis-4
+    restart: unless-stopped
+    command: >
+      redis-server
+      --port 7003
+      --cluster-enabled yes
+      --cluster-config-file nodes.conf
+      --cluster-node-timeout 5000
+      --appendonly yes
+      --cluster-announce-ip 127.0.0.1
+      --cluster-announce-port 7003
+      --cluster-announce-bus-port 17003
+    volumes: [redis-node-4-data:/data]
+    ports: ["7003:7003", "17003:17003"]
+    networks: [wordbuddy-net]
+    healthcheck:
+      test: ["CMD", "redis-cli", "-p", "7003", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  redis-node-5:
+    image: redis:7
+    container_name: wordbuddy-redis-5
+    restart: unless-stopped
+    command: >
+      redis-server
+      --port 7004
+      --cluster-enabled yes
+      --cluster-config-file nodes.conf
+      --cluster-node-timeout 5000
+      --appendonly yes
+      --cluster-announce-ip 127.0.0.1
+      --cluster-announce-port 7004
+      --cluster-announce-bus-port 17004
+    volumes: [redis-node-5-data:/data]
+    ports: ["7004:7004", "17004:17004"]
+    networks: [wordbuddy-net]
+    healthcheck:
+      test: ["CMD", "redis-cli", "-p", "7004", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  redis-node-6:
+    image: redis:7
+    container_name: wordbuddy-redis-6
+    restart: unless-stopped
+    command: >
+      redis-server
+      --port 7005
+      --cluster-enabled yes
+      --cluster-config-file nodes.conf
+      --cluster-node-timeout 5000
+      --appendonly yes
+      --cluster-announce-ip 127.0.0.1
+      --cluster-announce-port 7005
+      --cluster-announce-bus-port 17005
+    volumes: [redis-node-6-data:/data]
+    ports: ["7005:7005", "17005:17005"]
+    networks: [wordbuddy-net]
+    healthcheck:
+      test: ["CMD", "redis-cli", "-p", "7005", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  redis-cluster-init:
+    image: redis:7
+    container_name: wordbuddy-redis-cluster-init
+    depends_on:
+      redis-node-1: { condition: service_healthy }
+      redis-node-2: { condition: service_healthy }
+      redis-node-3: { condition: service_healthy }
+      redis-node-4: { condition: service_healthy }
+      redis-node-5: { condition: service_healthy }
+      redis-node-6: { condition: service_healthy }
+    command: >
+      sh -c "echo yes | redis-cli --cluster create
+      127.0.0.1:7000 127.0.0.1:7001 127.0.0.1:7002
+      127.0.0.1:7003 127.0.0.1:7004 127.0.0.1:7005
+      --cluster-replicas 1"
+    networks: [wordbuddy-net]
+    restart: "no"
+
+  # ============================================================
+  # Kafka 3.6 KRaft 模式 (无 Zookeeper) - 3 节点
+  # ============================================================
+  kafka-1:
+    image: bitnami/kafka:3.6
+    container_name: wordbuddy-kafka-1
+    restart: unless-stopped
+    environment:
+      KAFKA_CFG_NODE_ID: "1"
+      KAFKA_CFG_PROCESS_ROLES: "controller,broker"
+      KAFKA_CFG_CONTROLLER_QUORUM_VOTERS: "1@kafka-1:9093,2@kafka-2:9093,3@kafka-3:9093"
+      KAFKA_CFG_LISTENERS: "PLAINTEXT://:9092,CONTROLLER://:9093"
+      KAFKA_CFG_ADVERTISED_LISTENERS: "PLAINTEXT://kafka-1:9092"
+      KAFKA_CFG_LISTENER_SECURITY_PROTOCOL_MAP: "CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT"
+      KAFKA_CFG_CONTROLLER_LISTENER_NAMES: "CONTROLLER"
+      KAFKA_CFG_INTER_BROKER_LISTENER_NAME: "PLAINTEXT"
+      KAFKA_KRAFT_CLUSTER_ID: "${KAFKA_CLUSTER_ID}"
+      ALLOW_PLAINTEXT_LISTENER: "yes"
+    volumes: [kafka-1-data:/bitnami/kafka]
+    ports: ["9092:9092"]
+    networks: [wordbuddy-net]
+    healthcheck:
+      test: ["CMD-SHELL", "kafka-broker-api-versions.sh --bootstrap-server localhost:9092"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 40s
+
+  kafka-2:
+    image: bitnami/kafka:3.6
+    container_name: wordbuddy-kafka-2
+    restart: unless-stopped
+    environment:
+      KAFKA_CFG_NODE_ID: "2"
+      KAFKA_CFG_PROCESS_ROLES: "controller,broker"
+      KAFKA_CFG_CONTROLLER_QUORUM_VOTERS: "1@kafka-1:9093,2@kafka-2:9093,3@kafka-3:9093"
+      KAFKA_CFG_LISTENERS: "PLAINTEXT://:9092,CONTROLLER://:9093"
+      KAFKA_CFG_ADVERTISED_LISTENERS: "PLAINTEXT://kafka-2:9092"
+      KAFKA_CFG_LISTENER_SECURITY_PROTOCOL_MAP: "CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT"
+      KAFKA_CFG_CONTROLLER_LISTENER_NAMES: "CONTROLLER"
+      KAFKA_CFG_INTER_BROKER_LISTENER_NAME: "PLAINTEXT"
+      KAFKA_KRAFT_CLUSTER_ID: "${KAFKA_CLUSTER_ID}"
+      ALLOW_PLAINTEXT_LISTENER: "yes"
+    volumes: [kafka-2-data:/bitnami/kafka]
+    ports: ["9093:9092"]
+    networks: [wordbuddy-net]
+    healthcheck:
+      test: ["CMD-SHELL", "kafka-broker-api-versions.sh --bootstrap-server localhost:9092"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 40s
+
+  kafka-3:
+    image: bitnami/kafka:3.6
+    container_name: wordbuddy-kafka-3
+    restart: unless-stopped
+    environment:
+      KAFKA_CFG_NODE_ID: "3"
+      KAFKA_CFG_PROCESS_ROLES: "controller,broker"
+      KAFKA_CFG_CONTROLLER_QUORUM_VOTERS: "1@kafka-1:9093,2@kafka-2:9093,3@kafka-3:9093"
+      KAFKA_CFG_LISTENERS: "PLAINTEXT://:9092,CONTROLLER://:9093"
+      KAFKA_CFG_ADVERTISED_LISTENERS: "PLAINTEXT://kafka-3:9092"
+      KAFKA_CFG_LISTENER_SECURITY_PROTOCOL_MAP: "CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT"
+      KAFKA_CFG_CONTROLLER_LISTENER_NAMES: "CONTROLLER"
+      KAFKA_CFG_INTER_BROKER_LISTENER_NAME: "PLAINTEXT"
+      KAFKA_KRAFT_CLUSTER_ID: "${KAFKA_CLUSTER_ID}"
+      ALLOW_PLAINTEXT_LISTENER: "yes"
+    volumes: [kafka-3-data:/bitnami/kafka]
+    ports: ["9094:9092"]
+    networks: [wordbuddy-net]
+    healthcheck:
+      test: ["CMD-SHELL", "kafka-broker-api-versions.sh --bootstrap-server localhost:9092"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 40s
+
+  kafka-init:
+    image: bitnami/kafka:3.6
+    container_name: wordbuddy-kafka-init
+    depends_on:
+      kafka-1: { condition: service_healthy }
+      kafka-2: { condition: service_healthy }
+      kafka-3: { condition: service_healthy }
+    entrypoint: ["/bin/sh", "/scripts/kafka-init.sh"]
+    environment:
+      KAFKA_BOOTSTRAP: "kafka-1:9092,kafka-2:9092,kafka-3:9092"
+    volumes:
+      - ./kafka-init.sh:/scripts/kafka-init.sh:ro
+    networks: [wordbuddy-net]
+    restart: "no"
+
+  # ============================================================
+  # Nacos 配置中心 / 注册中心
+  # ============================================================
+  nacos:
+    image: nacos/nacos-server:v2.3.0
+    container_name: wordbuddy-nacos
+    restart: unless-stopped
+    environment:
+      MODE: standalone
+      PREFER_HOST_MODE: hostname
+      NACOS_AUTH_ENABLE: "true"
+      NACOS_AUTH_TOKEN: "${NACOS_AUTH_TOKEN}"
+      NACOS_AUTH_IDENTITY_KEY: "${NACOS_AUTH_IDENTITY_KEY}"
+      NACOS_AUTH_IDENTITY_VALUE: "${NACOS_AUTH_IDENTITY_VALUE}"
+    volumes: [nacos-data:/home/nacos/data]
+    ports: ["8848:8848", "9848:9848"]
+    networks: [wordbuddy-net]
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fs http://localhost:8848/nacos/v1/console/health/readiness || exit 1"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 60s
+
+  # ============================================================
+  # Sentinel 流控控制台
+  # ============================================================
+  sentinel-dashboard:
+    image: bladex/sentinel-dashboard:1.8.6
+    container_name: wordbuddy-sentinel
+    restart: unless-stopped
+    environment:
+      JAVA_OPTS: "-Xms256m -Xmx512m"
+    ports: ["8858:8858"]
+    networks: [wordbuddy-net]
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fs http://localhost:8858/ || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  # ============================================================
+  # Elasticsearch + Kibana
+  # ============================================================
+  elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.12.0
+    container_name: wordbuddy-es
+    restart: unless-stopped
+    environment:
+      discovery.type: single-node
+      xpack.security.enabled: "false"
+      ES_JAVA_OPTS: "-Xms512m -Xmx512m"
+    volumes: [es-data:/usr/share/elasticsearch/data]
+    ports: ["9200:9200"]
+    networks: [wordbuddy-net]
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fs http://localhost:9200/_cluster/health || exit 1"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 60s
+
+  kibana:
+    image: docker.elastic.co/kibana/kibana:8.12.0
+    container_name: wordbuddy-kibana
+    restart: unless-stopped
+    depends_on:
+      elasticsearch: { condition: service_healthy }
+    environment:
+      ELASTICSEARCH_HOSTS: "http://elasticsearch:9200"
+    ports: ["5601:5601"]
+    networks: [wordbuddy-net]
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fs http://localhost:5601/api/status || exit 1"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 60s
+
+  # ============================================================
+  # MinIO 对象存储
+  # ============================================================
+  minio:
+    image: minio/minio:latest
+    container_name: wordbuddy-minio
+    restart: unless-stopped
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: "${MINIO_ROOT_USER}"
+      MINIO_ROOT_PASSWORD: "${MINIO_ROOT_PASSWORD}"
+    volumes: [minio-data:/data]
+    ports: ["9000:9000", "9001:9001"]
+    networks: [wordbuddy-net]
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 30s
+
+  # ============================================================
+  # 可观测性: Prometheus / Alertmanager / Grafana
+  # ============================================================
+  prometheus:
+    image: prom/prometheus:latest
+    container_name: wordbuddy-prometheus
+    restart: unless-stopped
+    volumes:
+      - /workspace/infra/monitoring/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    ports: ["9090:9090"]
+    networks: [wordbuddy-net]
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "-q", "http://localhost:9090/-/healthy"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+
+  alertmanager:
+    image: prom/alertmanager:latest
+    container_name: wordbuddy-alertmanager
+    restart: unless-stopped
+    volumes:
+      - /workspace/infra/monitoring/alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+    ports: ["9093:9093"]
+    networks: [wordbuddy-net]
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "-q", "http://localhost:9093/-/healthy"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+
+  grafana:
+    image: grafana/grafana:latest
+    container_name: wordbuddy-grafana
+    restart: unless-stopped
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: "${GRAFANA_ADMIN_PASSWORD}"
+    volumes:
+      - /workspace/infra/monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - grafana-data:/var/lib/grafana
+    ports: ["3000:3000"]
+    networks: [wordbuddy-net]
+    depends_on:
+      prometheus: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD-SHELL", "wget --spider -q http://localhost:3000/api/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+
+  # ============================================================
+  # 日志: Loki + Promtail
+  # ============================================================
+  loki:
+    image: grafana/loki:2.9.0
+    container_name: wordbuddy-loki
+    restart: unless-stopped
+    command: -config.file=/etc/loki/loki-config.yml
+    volumes:
+      - /workspace/infra/logging/loki/loki-config.yml:/etc/loki/loki-config.yml:ro
+      - loki-data:/loki
+    ports: ["3100:3100"]
+    networks: [wordbuddy-net]
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "-q", "http://localhost:3100/ready"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  promtail:
+    image: grafana/promtail:2.9.0
+    container_name: wordbuddy-promtail
+    restart: unless-stopped
+    command: -config.file=/etc/promtail/promtail-config.yml
+    volumes:
+      - /workspace/infra/logging/promtail/promtail-config.yml:/etc/promtail/promtail-config.yml:ro
+      - /var/log:/var/log:ro
+    networks: [wordbuddy-net]
+    depends_on:
+      loki: { condition: service_healthy }
+
+  # ============================================================
+  # 链路追踪: Jaeger
+  # ============================================================
+  jaeger:
+    image: jaegertracing/all-in-one:latest
+    container_name: wordbuddy-jaeger
+    restart: unless-stopped
+    environment:
+      COLLECTOR_OTLP_ENABLED: "true"
+    ports:
+      - "16686:16686"
+      - "4317:4317"
+    networks: [wordbuddy-net]
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "-q", "http://localhost:16686/"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 30s

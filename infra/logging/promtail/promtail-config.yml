@@ -1,0 +1,196 @@
+# 词伴 WordBuddy - Promtail 配置
+# 采集: k8s 容器日志 + 应用 JSON 日志 + 审计日志 (专用 appender)
+server:
+  http_listen_port: 9080
+  grpc_listen_port: 0
+  log_level: info
+
+positions:
+  filename: /tmp/positions.yaml
+
+clients:
+  - url: http://loki.monitoring.svc.cluster.local:3100/loki/api/v1/push
+    tenant_id: wordbuddy
+    batchwait: 1s
+    batchsize: 1048576
+    max_retries: 10
+    min_backoff: 500ms
+    max_backoff: 5m
+    # 外部标签 (与 Prom 一致)
+    external_labels:
+      cluster: wordbuddy-primary
+
+scrape_configs:
+  # ============================================================
+  # 1. Kubernetes 容器日志 (kubernetes_sd role=pod)
+  #    解析 app 标签 + JSON 日志, 注入 service/level/log_type 标签
+  # ============================================================
+  - job_name: kubernetes-pods
+    kubernetes_sd_configs:
+      - role: pod
+        namespaces:
+          names: [wordbuddy, wordbuddy-prod]
+    pipeline_stages:
+      # 提取 pod 元数据作为标签
+      - kubernetes:
+          labels:
+            app: service
+      # CRI / Docker 日志行去除前缀 (cri: <ts> <stream> <flag> <log>)
+      - regex:
+          expression: '^(?P<timestamp>\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}.\d+Z)?\s*(?P<stream>stdout|stderr)?\s*(?P<flag>[FP])?\s*(?P<log>.*)$'
+      # 尝试 JSON 解析 (应用日志为 JSON)
+      - json:
+          expressions:
+            level: level
+            log_type: log_type
+            logger: logger
+            thread: thread
+            msg: msg
+            traceId: traceId
+            service_name: service
+            timestamp: timestamp
+          source: log
+      # 时间戳从 JSON 取 (若有)
+      - timestamp:
+          source: timestamp
+          format: RFC3339Nano
+          fallback_formats:
+            - '2006-01-02 15:04:05.000'
+          action_on_failure: skip
+      # 标签
+      - labels:
+          service:
+          level:
+          log_type:
+          logger:
+      # 去除已解析的字段保留原始日志行 (可选)
+      # - output:
+      #     source: msg
+    relabel_configs:
+      - source_labels: [__meta_kubernetes_pod_label_app]
+        regex: '.+'
+        action: keep
+      - source_labels: [__meta_kubernetes_namespace]
+        target_label: namespace
+      - source_labels: [__meta_kubernetes_pod_name]
+        target_label: pod
+      - source_labels: [__meta_kubernetes_pod_label_app]
+        target_label: app
+      # 跳过已挂载卷的日志
+      - action: labelmap
+        regex: __meta_kubernetes_pod_label_(.+)
+    # 生产环境: 丢弃 DEBUG 日志以降低存储
+    # pipeline_stages (追加, 仅生产):
+    # - match:
+    #     selector: '{level="debug"}'
+    #     action: drop
+
+  # ============================================================
+  # 2. 应用 JSON 日志 (/var/log/wordbuddy/*.log)
+  #    挂载 hostPath / PV 的应用日志文件
+  # ============================================================
+  - job_name: wordbuddy-app-logs
+    static_configs:
+      - targets: [localhost]
+        labels:
+          job: wordbuddy-app
+          __path__: /var/log/wordbuddy/*.log
+    pipeline_stages:
+      # JSON 解析 (Logback JSON encoder 输出)
+      - json:
+          expressions:
+            level: level
+            log_type: log_type
+            logger: logger
+            thread: thread
+            msg: msg
+            traceId: traceId
+            userId: userId
+            service: service
+            timestamp: '@timestamp'
+      - timestamp:
+          source: '@timestamp'
+          format: RFC3339Nano
+          action_on_failure: skip
+      - labels:
+          service:
+          level:
+          log_type:
+          logger:
+      # 错误日志标记
+      - template:
+          source: severity
+          template: '{{ if eq .level "ERROR" }}critical{{ else }}normal{{ end }}'
+      - labels:
+          severity:
+
+  # ============================================================
+  # 3. 审计日志专用 pipeline (audit.log - Logback 独立 appender)
+  #    关键: log_type=audit, 高保留 (Loki retention_stream 4320h = 6 月)
+  #    不丢弃任何审计事件 (等保要求全量记录)
+  # ============================================================
+  - job_name: wordbuddy-audit-logs
+    static_configs:
+      - targets: [localhost]
+        labels:
+          job: wordbuddy-audit
+          log_type: audit
+          # 强制审计标签, 触发 Loki 6 个月保留
+          __path__: /var/log/wordbuddy/audit/*.log
+    pipeline_stages:
+      # 审计日志为结构化 JSON (AuditEvent)
+      - json:
+          expressions:
+            auditType: auditType
+            userId: userId
+            username: username
+            action: action
+            resource: resource
+            result: result
+            ip: ip
+            userAgent: userAgent
+            timestamp: '@timestamp'
+            requestId: requestId
+      - timestamp:
+          source: '@timestamp'
+          format: RFC3339Nano
+          action_on_failure: skip
+      - labels:
+          auditType:
+          result:
+      # 审计日志: 不做任何 drop, 保证等保全量
+      # 仅做字段规整
+      - template:
+          source: audit_summary
+          template: '[AUDIT] {{.username}} {{.action}} {{.resource}} result={{.result}}'
+
+  # ============================================================
+  # 4. 网关访问日志 (Spring Cloud Gateway)
+  # ============================================================
+  - job_name: wordbuddy-gateway-access
+    static_configs:
+      - targets: [localhost]
+        labels:
+          job: wordbuddy-gateway
+          log_type: access
+          __path__: /var/log/wordbuddy/gateway/access.log
+    pipeline_stages:
+      - json:
+          expressions:
+            method: method
+            path: path
+            status: status
+            duration: duration
+            clientIp: clientIp
+            upstream: upstream
+            timestamp: '@timestamp'
+      - timestamp:
+          source: '@timestamp'
+          format: RFC3339Nano
+          action_on_failure: skip
+      - labels:
+          status:
+      # 生产: 仅保留 access 日志 3 个月 (Loki retention_stream 已配置)
+
+# 全局: 生产环境丢弃 debug 日志 (取消注释启用)
+# pipeline_stages 内的 drop stage 已在对应 job 中以注释形式给出

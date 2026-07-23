@@ -1,0 +1,301 @@
+# 词伴 WordBuddy - 基础设施告警规则
+# PG/Patroni, Redis Cluster, Kafka, ES, MinIO, Node
+groups:
+  - name: wordbuddy-postgres
+    interval: 30s
+    rules:
+      # PG 主从复制延迟 > 5s (RPO 关键)
+      - alert: PostgreSQLReplicationLagHigh
+        expr: |
+          pg_replication_lag > 5
+          or
+          pg_stat_replication_replay_lag_seconds > 5
+        for: 1m
+        labels:
+          severity: critical
+          team: infra
+          category: replication
+        annotations:
+          summary: "PostgreSQL 复制延迟过高"
+          description: "复制延迟 {{ $value }}s > 5s, 主从数据不一致风险, DR 切换将丢失数据 (RPO 突破)。"
+          runbook: "https://runbooks.wordbuddy.cn/infra/pg-repl-lag"
+
+      # Patroni leader 切换 (主从切换 = 脑裂/故障信号)
+      - alert: PatroniLeaderChanged
+        expr: |
+          changes(patroni_master[5m]) > 0
+        for: 0m
+        labels:
+          severity: critical
+          team: infra
+          category: splitbrain
+        annotations:
+          summary: "Patroni leader 发生切换"
+          description: "过去 5 分钟 Patroni master 角色变化 {{ $value }} 次, 可能发生主从切换或脑裂。"
+          runbook: "https://runbooks.wordbuddy.cn/infra/patroni-failover"
+
+      # PG 实例 down
+      - alert: PostgreSQLDown
+        expr: pg_up == 0
+        for: 1m
+        labels:
+          severity: critical
+          team: infra
+          category: availability
+        annotations:
+          summary: "PostgreSQL 实例不可用"
+          description: "pg_up=0, 数据库连接失败。"
+          runbook: "https://runbooks.wordbuddy.cn/infra/pg-down"
+
+  - name: wordbuddy-redis
+    interval: 30s
+    rules:
+      # Redis Cluster 状态异常
+      - alert: RedisClusterStateNotOk
+        expr: redis_cluster_state != 1
+        for: 1m
+        labels:
+          severity: critical
+          team: infra
+          category: availability
+        annotations:
+          summary: "Redis Cluster 状态异常"
+          description: "redis_cluster_state != ok (cluster_state=ok 时值为 1), 集群可能处于 fail 状态。"
+          runbook: "https://runbooks.wordbuddy.cn/infra/redis-cluster-fail"
+
+      # Redis master 角色抖动 (5 分钟内变化 > 2 = 脑裂征兆)
+      - alert: RedisMasterRoleFlapping
+        expr: |
+          changes(redis_role[5m]) > 2
+        for: 0m
+        labels:
+          severity: critical
+          team: infra
+          category: splitbrain
+        annotations:
+          summary: "Redis master 角色抖动 (疑似脑裂)"
+          description: "5 分钟内 redis_role 变化 {{ $value }} 次 > 2, 疑似集群脑裂, 需立即介入。"
+          runbook: "https://runbooks.wordbuddy.cn/infra/redis-splitbrain"
+
+      # Redis 内存使用过高
+      - alert: RedisMemoryUsageHigh
+        expr: |
+          (redis_memory_used_bytes / redis_memory_max_bytes) > 0.90
+        for: 5m
+        labels:
+          severity: warning
+          team: infra
+          category: capacity
+        annotations:
+          summary: "Redis 内存使用过高"
+          description: "内存使用 {{ $value | humanizePercentage }} > 90%, 可能触发淘汰策略。"
+
+      # Redis 连接数过高
+      - alert: RedisConnectedClientsHigh
+        expr: redis_connected_clients > 10000
+        for: 5m
+        labels:
+          severity: warning
+          team: infra
+          category: capacity
+        annotations:
+          summary: "Redis 连接数过高"
+          description: "当前连接数 {{ $value }} > 10000。"
+
+  - name: wordbuddy-kafka
+    interval: 30s
+    rules:
+      # 消费组 lag > 10000 (消费者堆积/宕机)
+      - alert: KafkaConsumerGroupLagHigh
+        expr: |
+          sum by(consumergroup, topic) (
+            kafka_consumergroup_lag
+          ) > 10000
+        for: 5m
+        labels:
+          severity: critical
+          team: infra
+          category: consumer
+        annotations:
+          summary: "Kafka 消费组 lag 过高"
+          description: "消费组 {{ $labels.consumergroup }} 在 topic {{ $labels.topic }} 上 lag = {{ $value }} > 10000, 消费者可能宕机或处理过慢。"
+          runbook: "https://runbooks.wordbuddy.cn/infra/kafka-lag"
+
+      # 死信队列堆积
+      - alert: KafkaDLQMessagesAccumulated
+        expr: |
+          sum by(topic) (
+            kafka_topic_partition_current_offset{topic=~".*\\.dlq|.*-dlq|dead.*letter"}
+          ) > 1000
+        for: 10m
+        labels:
+          severity: warning
+          team: infra
+          category: dlq
+        annotations:
+          summary: "Kafka 死信队列堆积"
+          description: "死信 topic {{ $labels.topic }} 积压 {{ $value }} 条, 需人工介入处理失败消息。"
+          runbook: "https://runbooks.wordbuddy.cn/infra/kafka-dlq"
+
+      # Kafka Broker down
+      - alert: KafkaBrokerDown
+        expr: kafka_brokers < 3
+        for: 1m
+        labels:
+          severity: critical
+          team: infra
+          category: availability
+        annotations:
+          summary: "Kafka Broker 不可用"
+          description: "可用 broker 数 {{ $value }} < 3, 集群可用性受损。"
+          runbook: "https://runbooks.wordbuddy.cn/infra/kafka-broker-down"
+
+      # 未同步副本分区 > 0 (副本同步问题)
+      - alert: KafkaUnderReplicatedPartitions
+        expr: kafka_topic_partition_under_replicated_partition > 0
+        for: 2m
+        labels:
+          severity: critical
+          team: infra
+          category: replication
+        annotations:
+          summary: "Kafka 存在未同步副本分区"
+          description: "under-replicated partitions = {{ $value }} > 0, 副本同步异常, 数据可靠性风险。"
+          runbook: "https://runbooks.wordbuddy.cn/infra/kafka-urp"
+
+  - name: wordbuddy-elasticsearch
+    interval: 30s
+    rules:
+      # ES 集群状态 red
+      - alert: ElasticsearchClusterRed
+        expr: elasticsearch_cluster_health_status{color="red"} == 1
+        for: 1m
+        labels:
+          severity: critical
+          team: infra
+          category: availability
+        annotations:
+          summary: "Elasticsearch 集群状态 RED"
+          description: "ES 集群状态为 red, 主分片丢失, 数据不可用。"
+          runbook: "https://runbooks.wordbuddy.cn/infra/es-red"
+
+      # ES 集群状态 yellow
+      - alert: ElasticsearchClusterYellow
+        expr: elasticsearch_cluster_health_status{color="yellow"} == 1
+        for: 15m
+        labels:
+          severity: warning
+          team: infra
+          category: availability
+        annotations:
+          summary: "Elasticsearch 集群状态 YELLOW"
+          description: "ES 集群状态为 yellow, 副本分片未分配。"
+
+      # ES 节点离开
+      - alert: ElasticsearchNodeLeft
+        expr: |
+          elasticsearch_cluster_health_number_of_nodes
+            < count(elasticsearch_node_status_up)
+        for: 2m
+        labels:
+          severity: critical
+          team: infra
+        annotations:
+          summary: "Elasticsearch 节点离线"
+          description: "ES 节点数少于预期。"
+
+  - name: wordbuddy-minio
+    interval: 30s
+    rules:
+      # MinIO 服务 down
+      - alert: MinIODown
+        expr: minio_cluster_health_status != 1
+        for: 1m
+        labels:
+          severity: critical
+          team: infra
+          category: availability
+        annotations:
+          summary: "MinIO 对象存储不可用"
+          description: "MinIO 集群健康检查失败, 对象存储不可用。"
+          runbook: "https://runbooks.wordbuddy.cn/infra/minio-down"
+
+      # MinIO 节点离线
+      - alert: MinIONodeOffline
+        expr: minio_cluster_nodes_online < 4
+        for: 2m
+        labels:
+          severity: warning
+          team: infra
+        annotations:
+          summary: "MinIO 节点离线"
+          description: "在线节点数 {{ $value }} < 4, 冗余降低。"
+
+  - name: wordbuddy-node
+    interval: 30s
+    rules:
+      # 节点磁盘使用 > 85%
+      - alert: NodeDiskUsageHigh
+        expr: |
+          (1 - (node_filesystem_avail_bytes{fstype!~"tmpfs|overlay"}
+            / node_filesystem_size_bytes{fstype!~"tmpfs|overlay"})) > 0.85
+        for: 5m
+        labels:
+          severity: warning
+          team: infra
+          category: disk
+        annotations:
+          summary: "节点 {{ $labels.node }} 磁盘使用过高"
+          description: "挂载点 {{ $labels.mountpoint }} 使用率 {{ $value | humanizePercentage }} > 85%。"
+          runbook: "https://runbooks.wordbuddy.cn/infra/node-disk-high"
+
+      # 节点磁盘使用 > 95% (critical)
+      - alert: NodeDiskCritical
+        expr: |
+          (1 - (node_filesystem_avail_bytes{fstype!~"tmpfs|overlay"}
+            / node_filesystem_size_bytes{fstype!~"tmpfs|overlay"})) > 0.95
+        for: 2m
+        labels:
+          severity: critical
+          team: infra
+          category: disk
+        annotations:
+          summary: "节点 {{ $labels.node }} 磁盘告急"
+          description: "挂载点 {{ $labels.mountpoint }} 使用率 {{ $value | humanizePercentage }} > 95%, 即将写满。"
+
+      # 节点 CPU 高
+      - alert: NodeCPUHigh
+        expr: |
+          (1 - avg by(node) (rate(node_cpu_seconds_total{mode="idle"}[5m]))) > 0.85
+        for: 10m
+        labels:
+          severity: warning
+          team: infra
+        annotations:
+          summary: "节点 {{ $labels.node }} CPU 使用过高"
+          description: "CPU 使用率 {{ $value | humanizePercentage }} > 85% 持续 10 分钟。"
+
+      # 节点内存高
+      - alert: NodeMemoryHigh
+        expr: |
+          (1 - (node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes)) > 0.90
+        for: 5m
+        labels:
+          severity: warning
+          team: infra
+        annotations:
+          summary: "节点 {{ $labels.node }} 内存使用过高"
+          description: "内存使用率 {{ $value | humanizePercentage }} > 90%。"
+
+      # 节点不可达 (网络分区征兆)
+      - alert: NodeUnreachable
+        expr: up{job="node-exporter"} == 0
+        for: 2m
+        labels:
+          severity: critical
+          team: infra
+          category: network
+        annotations:
+          summary: "节点 {{ $labels.node }} 不可达"
+          description: "node-exporter 抓取失败 2 分钟, 节点可能宕机或网络分区。"
+          runbook: "https://runbooks.wordbuddy.cn/infra/node-unreachable"

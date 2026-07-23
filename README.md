@@ -1,1 +1,0 @@
-# vocab-app-jack-three

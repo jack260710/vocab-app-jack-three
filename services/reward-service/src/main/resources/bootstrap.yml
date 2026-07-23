@@ -1,0 +1,36 @@
+# ============================================================
+# reward-service - bootstrap.yml
+# 本地降级（LOCAL FALLBACK）语义：见 auth-service 注释。
+# optional:nacos + optional:file 本地兜底；fail-fast=false；override-none=false 保留远程快照。
+# Nacos 宕机时以最后一次成功拉取的配置启动（本地 snapshot）。
+# ============================================================
+spring:
+  application:
+    name: reward-service
+  profiles:
+    active: ${SPRING_PROFILES_ACTIVE:prod}
+  cloud:
+    nacos:
+      server-addr: ${NACOS_SERVER_ADDR:nacos:8848}
+      discovery:
+        namespace: ${NACOS_NAMESPACE:prod}
+        group: ${NACOS_GROUP:WORDBUDDY_GROUP}
+        fail-fast: false
+      config:
+        namespace: ${NACOS_NAMESPACE:prod}
+        group: ${NACOS_GROUP:WORDBUDDY_GROUP}
+        file-extension: yaml
+        fail-fast: false
+        override-none: false
+        shared-configs:
+          - data-id: wordbuddy-common.yaml
+            group: ${NACOS_GROUP:WORDBUDDY_GROUP}
+            refresh: true
+          - data-id: reward-service.yaml
+            group: ${NACOS_GROUP:WORDBUDDY_GROUP}
+            refresh: true
+  config:
+    import:
+      - "optional:nacos:reward-service.yaml"
+      - "optional:nacos:wordbuddy-common.yaml"
+      - "optional:file:./config/reward-service-local.yml"

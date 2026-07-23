@@ -1,0 +1,159 @@
+{
+  "datasource": "file",
+  "service": "learning-service",
+  "app": "wordbuddy-learning",
+  "clusterMode": false,
+  "note": "Per-instance limiting. Core learning path endpoints get high QPS; bursty endpoints use warm-up + queue.",
+  "flowRules": [
+    {
+      "resource": "GET:/api/learning/lesson/{id}",
+      "limitApp": "default",
+      "grade": 1,
+      "count": 2000,
+      "strategy": 0,
+      "controlBehavior": 0,
+      "clusterMode": false
+    },
+    {
+      "resource": "GET:/api/learning/lessons",
+      "limitApp": "default",
+      "grade": 1,
+      "count": 2000,
+      "strategy": 0,
+      "controlBehavior": 2,
+      "maxQueueingTimeMs": 500,
+      "clusterMode": false
+    },
+    {
+      "resource": "GET:/api/learning/progress",
+      "limitApp": "default",
+      "grade": 1,
+      "count": 1500,
+      "strategy": 0,
+      "controlBehavior": 0,
+      "clusterMode": false
+    },
+    {
+      "resource": "POST:/api/learning/progress/sync",
+      "limitApp": "default",
+      "grade": 1,
+      "count": 800,
+      "strategy": 0,
+      "controlBehavior": 2,
+      "maxQueueingTimeMs": 1000,
+      "clusterMode": false
+    },
+    {
+      "resource": "GET:/api/learning/vocabulary/review",
+      "limitApp": "default",
+      "grade": 1,
+      "count": 1500,
+      "strategy": 0,
+      "controlBehavior": 0,
+      "clusterMode": false
+    },
+    {
+      "resource": "POST:/api/learning/vocabulary/mark",
+      "limitApp": "default",
+      "grade": 1,
+      "count": 1200,
+      "strategy": 0,
+      "controlBehavior": 2,
+      "maxQueueingTimeMs": 800,
+      "clusterMode": false
+    },
+    {
+      "resource": "GET:/api/learning/streak",
+      "limitApp": "default",
+      "grade": 1,
+      "count": 1000,
+      "strategy": 0,
+      "controlBehavior": 0,
+      "clusterMode": false
+    },
+    {
+      "resource": "POST:/api/learning/bookmark",
+      "limitApp": "default",
+      "grade": 1,
+      "count": 600,
+      "strategy": 0,
+      "controlBehavior": 0,
+      "clusterMode": false
+    }
+  ],
+  "degradeRules": [
+    {
+      "resource": "GET:/api/learning/lesson/{id}",
+      "grade": 0,
+      "count": 200,
+      "slowRatioThreshold": 1.0,
+      "timeWindow": 10,
+      "minRequestAmount": 5,
+      "statIntervalMs": 1000
+    },
+    {
+      "resource": "GET:/api/learning/lesson/{id}",
+      "grade": 1,
+      "count": 0.5,
+      "timeWindow": 10,
+      "minRequestAmount": 5,
+      "statIntervalMs": 1000
+    },
+    {
+      "resource": "POST:/api/learning/progress/sync",
+      "grade": 0,
+      "count": 300,
+      "slowRatioThreshold": 1.0,
+      "timeWindow": 10,
+      "minRequestAmount": 5,
+      "statIntervalMs": 1000
+    },
+    {
+      "resource": "GET:/api/learning/vocabulary/review",
+      "grade": 2,
+      "count": 20,
+      "timeWindow": 30,
+      "minRequestAmount": 5,
+      "statIntervalMs": 1000
+    }
+  ],
+  "systemRules": [
+    { "highestSystemLoad": 8, "avgRt": 50, "maxThread": 200, "qps": 3000, "highestCpuUsage": 0.8 }
+  ],
+  "authorityRules": [
+    {
+      "resource": "GET:/api/learning/internal/progress/{userId}",
+      "limitApp": "wordbuddy-gateway,wordbuddy-engine,wordbuddy-stats",
+      "strategy": 0
+    },
+    {
+      "resource": "POST:/api/learning/internal/progress/apply",
+      "limitApp": "wordbuddy-engine,wordbuddy-gateway",
+      "strategy": 0
+    }
+  ],
+  "paramFlowRules": [
+    {
+      "resource": "POST:/api/learning/progress/sync",
+      "grade": 1,
+      "count": 30,
+      "paramIdx": 0,
+      "paramFlowItemList": [
+        { "object": "0", "classType": "java.lang.String", "count": 30 }
+      ],
+      "durationInSec": 60,
+      "note": "per-userId progress sync: 30/min"
+    },
+    {
+      "resource": "GET:/api/learning/vocabulary/review",
+      "grade": 1,
+      "count": 60,
+      "paramIdx": 0,
+      "paramFlowItemList": [
+        { "object": "0", "classType": "java.lang.String", "count": 60 }
+      ],
+      "durationInSec": 60,
+      "note": "per-userId review fetch: 60/min"
+    }
+  ]
+}

@@ -1,0 +1,155 @@
+{
+  "datasource": "file",
+  "service": "notify-service",
+  "app": "wordbuddy-notify",
+  "clusterMode": false,
+  "note": "Push/SMS/email/notification. External vendor rate-limits dominate; queue + throttle aggressively.",
+  "flowRules": [
+    {
+      "resource": "POST:/api/notify/push",
+      "limitApp": "default",
+      "grade": 1,
+      "count": 1000,
+      "strategy": 0,
+      "controlBehavior": 2,
+      "maxQueueingTimeMs": 2000,
+      "clusterMode": false
+    },
+    {
+      "resource": "POST:/api/notify/sms",
+      "limitApp": "default",
+      "grade": 1,
+      "count": 100,
+      "strategy": 0,
+      "controlBehavior": 2,
+      "maxQueueingTimeMs": 5000,
+      "clusterMode": false,
+      "note": "SMS vendor quota; per-phone param rule below"
+    },
+    {
+      "resource": "POST:/api/notify/email",
+      "limitApp": "default",
+      "grade": 1,
+      "count": 200,
+      "strategy": 0,
+      "controlBehavior": 2,
+      "maxQueueingTimeMs": 3000,
+      "clusterMode": false
+    },
+    {
+      "resource": "GET:/api/notify/unread",
+      "limitApp": "default",
+      "grade": 1,
+      "count": 1500,
+      "strategy": 0,
+      "controlBehavior": 0,
+      "clusterMode": false
+    },
+    {
+      "resource": "GET:/api/notify/list",
+      "limitApp": "default",
+      "grade": 1,
+      "count": 1500,
+      "strategy": 0,
+      "controlBehavior": 2,
+      "maxQueueingTimeMs": 500,
+      "clusterMode": false
+    },
+    {
+      "resource": "POST:/api/notify/internal/dispatch",
+      "limitApp": "default",
+      "grade": 1,
+      "count": 2000,
+      "strategy": 0,
+      "controlBehavior": 2,
+      "maxQueueingTimeMs": 1000,
+      "clusterMode": false
+    }
+  ],
+  "degradeRules": [
+    {
+      "resource": "POST:/api/notify/sms",
+      "grade": 0,
+      "count": 400,
+      "slowRatioThreshold": 1.0,
+      "timeWindow": 30,
+      "minRequestAmount": 5,
+      "statIntervalMs": 1000
+    },
+    {
+      "resource": "POST:/api/notify/sms",
+      "grade": 1,
+      "count": 0.3,
+      "timeWindow": 30,
+      "minRequestAmount": 5,
+      "statIntervalMs": 1000,
+      "note": "SMS vendor errors should trip fast"
+    },
+    {
+      "resource": "POST:/api/notify/email",
+      "grade": 1,
+      "count": 0.4,
+      "timeWindow": 20,
+      "minRequestAmount": 5,
+      "statIntervalMs": 1000
+    },
+    {
+      "resource": "POST:/api/notify/push",
+      "grade": 2,
+      "count": 50,
+      "timeWindow": 60,
+      "minRequestAmount": 5,
+      "statIntervalMs": 1000
+    }
+  ],
+  "systemRules": [
+    { "highestSystemLoad": 8, "avgRt": 50, "maxThread": 200, "qps": 3000, "highestCpuUsage": 0.8 }
+  ],
+  "authorityRules": [
+    {
+      "resource": "POST:/api/notify/internal/dispatch",
+      "limitApp": "wordbuddy-gateway,wordbuddy-gamify,wordbuddy-engine,wordbuddy-social,wordbuddy-admin",
+      "strategy": 0
+    },
+    {
+      "resource": "POST:/api/notify/sms",
+      "limitApp": "wordbuddy-gateway,wordbuddy-auth,wordbuddy-admin",
+      "strategy": 0
+    }
+  ],
+  "paramFlowRules": [
+    {
+      "resource": "POST:/api/notify/sms",
+      "grade": 1,
+      "count": 2,
+      "paramIdx": 0,
+      "paramFlowItemList": [
+        { "object": "0", "classType": "java.lang.String", "count": 2 }
+      ],
+      "durationInSec": 60,
+      "note": "per-phone SMS: 2/min (vendor + anti-abuse)"
+    },
+    {
+      "resource": "POST:/api/notify/email",
+      "grade": 1,
+      "count": 5,
+      "paramIdx": 0,
+      "paramFlowItemList": [
+        { "object": "0", "classType": "java.lang.String", "count": 5 }
+      ],
+      "durationInSec": 60,
+      "note": "per-email email: 5/min"
+    },
+    {
+      "resource": "POST:/api/notify/push",
+      "grade": 1,
+      "count": 30,
+      "paramIdx": 0,
+      "paramFlowItemList": [
+        { "object": "0", "classType": "java.lang.String", "count": 30 }
+      ],
+      "durationInSec": 60,
+      "note": "per-userId push: 30/min"
+    }
+  ]
+}

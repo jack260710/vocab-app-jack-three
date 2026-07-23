@@ -1,0 +1,22 @@
+{{/*
+ConfigMap per service from .Values.services.*.configmap.
+Real secrets are NEVER inlined here — see secret-placeholder.yaml.
+*/}}
+{{- $root := . -}}
+{{- range $name, $svc := .Values.services }}
+{{- if and $svc.enabled $svc.configmap }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "wordbuddy.serviceFullname" (dict "root" $root "svc" $svc) }}
+  labels:
+    {{- include "wordbuddy.labels" $root | nindent 4 }}
+    app.kubernetes.io/component: {{ $svc.name | quote }}
+data:
+{{- range $k, $v := $svc.configmap }}
+  {{ $k }}: |-
+    {{- $v | nindent 4 }}
+{{- end }}
+{{- end }}
+{{- end }}

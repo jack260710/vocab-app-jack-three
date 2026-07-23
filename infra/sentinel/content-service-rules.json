@@ -1,0 +1,130 @@
+{
+  "datasource": "file",
+  "service": "content-service",
+  "app": "wordbuddy-content",
+  "clusterMode": false,
+  "note": "Content/catalog service. Read-heavy; search is CPU-bound, give warm-up.",
+  "flowRules": [
+    {
+      "resource": "GET:/api/content/word/{id}",
+      "limitApp": "default",
+      "grade": 1,
+      "count": 2000,
+      "strategy": 0,
+      "controlBehavior": 0,
+      "clusterMode": false
+    },
+    {
+      "resource": "GET:/api/content/words",
+      "limitApp": "default",
+      "grade": 1,
+      "count": 2000,
+      "strategy": 0,
+      "controlBehavior": 2,
+      "maxQueueingTimeMs": 500,
+      "clusterMode": false
+    },
+    {
+      "resource": "GET:/api/content/search",
+      "limitApp": "default",
+      "grade": 1,
+      "count": 600,
+      "strategy": 0,
+      "controlBehavior": 1,
+      "warmUpPeriodSec": 20,
+      "clusterMode": false
+    },
+    {
+      "resource": "GET:/api/content/audio/{id}",
+      "limitApp": "default",
+      "grade": 1,
+      "count": 1500,
+      "strategy": 0,
+      "controlBehavior": 2,
+      "maxQueueingTimeMs": 500,
+      "clusterMode": false
+    },
+    {
+      "resource": "GET:/api/content/example/{id}",
+      "limitApp": "default",
+      "grade": 1,
+      "count": 1500,
+      "strategy": 0,
+      "controlBehavior": 0,
+      "clusterMode": false
+    },
+    {
+      "resource": "POST:/api/content/admin/word",
+      "limitApp": "default",
+      "grade": 1,
+      "count": 100,
+      "strategy": 0,
+      "controlBehavior": 0,
+      "clusterMode": false
+    }
+  ],
+  "degradeRules": [
+    {
+      "resource": "GET:/api/content/word/{id}",
+      "grade": 0,
+      "count": 200,
+      "slowRatioThreshold": 1.0,
+      "timeWindow": 10,
+      "minRequestAmount": 5,
+      "statIntervalMs": 1000
+    },
+    {
+      "resource": "GET:/api/content/search",
+      "grade": 0,
+      "count": 300,
+      "slowRatioThreshold": 1.0,
+      "timeWindow": 10,
+      "minRequestAmount": 5,
+      "statIntervalMs": 1000
+    },
+    {
+      "resource": "GET:/api/content/audio/{id}",
+      "grade": 1,
+      "count": 0.5,
+      "timeWindow": 10,
+      "minRequestAmount": 5,
+      "statIntervalMs": 1000
+    },
+    {
+      "resource": "GET:/api/content/search",
+      "grade": 2,
+      "count": 30,
+      "timeWindow": 30,
+      "minRequestAmount": 5,
+      "statIntervalMs": 1000
+    }
+  ],
+  "systemRules": [
+    { "highestSystemLoad": 8, "avgRt": 50, "maxThread": 200, "qps": 3000, "highestCpuUsage": 0.8 }
+  ],
+  "authorityRules": [
+    {
+      "resource": "POST:/api/content/admin/word",
+      "limitApp": "wordbuddy-gateway,wordbuddy-admin",
+      "strategy": 0
+    },
+    {
+      "resource": "GET:/api/content/internal/word/{id}",
+      "limitApp": "wordbuddy-gateway,wordbuddy-learning,wordbuddy-engine",
+      "strategy": 0
+    }
+  ],
+  "paramFlowRules": [
+    {
+      "resource": "GET:/api/content/search",
+      "grade": 1,
+      "count": 20,
+      "paramIdx": 0,
+      "paramFlowItemList": [
+        { "object": "0", "classType": "java.lang.String", "count": 20 }
+      ],
+      "durationInSec": 60,
+      "note": "per-IP search: 20/min (expensive query)"
+    }
+  ]
+}

@@ -1,0 +1,123 @@
+{{/*
+NetworkPolicy per service — deny-all ingress baseline + allow from
+gateway namespace/labels; egress restricted to pg/redis/kafka/nacos
+and DNS. Implements 等保 (classified protection) network isolation.
+*/}}
+{{- $root := . -}}
+{{- range $name, $svc := .Values.services }}
+{{- if and $svc.enabled $svc.networkPolicy.enabled }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "wordbuddy.serviceFullname" (dict "root" $root "svc" $svc) }}
+  labels:
+    {{- include "wordbuddy.labels" $root | nindent 4 }}
+    app.kubernetes.io/component: {{ $svc.name | quote }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "wordbuddy.serviceSelectorLabels" (dict "root" $root "svc" $svc) | nindent 6 }}
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    # 1) deny-all 基线由空 ingress 实现，下面显式放行：
+    # 允许网关 (gateway namespace + label) 访问业务端口
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ $root.Release.Namespace }}
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/component: gateway
+      ports:
+        - protocol: TCP
+          port: {{ $svc.port }}
+    # 允许同 namespace 内服务间互调 (服务网格 east-west)
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ $root.Release.Namespace }}
+      ports:
+        - protocol: TCP
+          port: {{ $svc.port }}
+    # 允许 Prometheus 抓取 management 端口
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+      ports:
+        - protocol: TCP
+          port: {{ $svc.managementPort | default 8081 }}
+  egress:
+    # DNS
+    - to:
+        - namespaceSelector: {}
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    # PostgreSQL (Patroni)
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: wordbuddy-system
+      ports:
+        - protocol: TCP
+          port: 5432
+    # Redis Cluster
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: wordbuddy-system
+      ports:
+        - protocol: TCP
+          port: 6379
+        - protocol: TCP
+          port: 16379
+    # Kafka (KRaft)
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: wordbuddy-system
+      ports:
+        - protocol: TCP
+          port: 9092
+    # Nacos / Sentinel
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: wordbuddy-system
+      ports:
+        - protocol: TCP
+          port: 8848
+        - protocol: TCP
+          port: 9848
+        - protocol: TCP
+          port: 8080
+    # MinIO (对象存储)
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: wordbuddy-system
+      ports:
+        - protocol: TCP
+          port: 9000
+    # Elasticsearch
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: wordbuddy-system
+      ports:
+        - protocol: TCP
+          port: 9200
+    # HTTPS 出口 (镜像仓库外的外部 API)
+    - to:
+        - namespaceSelector: {}
+      ports:
+        - protocol: TCP
+          port: 443
+{{- end }}
+{{- end }}

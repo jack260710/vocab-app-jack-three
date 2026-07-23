@@ -1,0 +1,164 @@
+{
+  "datasource": "file",
+  "service": "social-service",
+  "app": "wordbuddy-social",
+  "clusterMode": false,
+  "note": "Social feed/friends/posts. Read-heavy with hot endpoints; leaderboard-style caches.",
+  "flowRules": [
+    {
+      "resource": "GET:/api/social/feed",
+      "limitApp": "default",
+      "grade": 1,
+      "count": 1200,
+      "strategy": 0,
+      "controlBehavior": 2,
+      "maxQueueingTimeMs": 800,
+      "clusterMode": false
+    },
+    {
+      "resource": "GET:/api/social/friends",
+      "limitApp": "default",
+      "grade": 1,
+      "count": 1500,
+      "strategy": 0,
+      "controlBehavior": 0,
+      "clusterMode": false
+    },
+    {
+      "resource": "POST:/api/social/friends/add",
+      "limitApp": "default",
+      "grade": 1,
+      "count": 100,
+      "strategy": 0,
+      "controlBehavior": 2,
+      "maxQueueingTimeMs": 1000,
+      "clusterMode": false
+    },
+    {
+      "resource": "POST:/api/social/post",
+      "limitApp": "default",
+      "grade": 1,
+      "count": 300,
+      "strategy": 0,
+      "controlBehavior": 2,
+      "maxQueueingTimeMs": 1000,
+      "clusterMode": false
+    },
+    {
+      "resource": "POST:/api/social/like",
+      "limitApp": "default",
+      "grade": 1,
+      "count": 1500,
+      "strategy": 0,
+      "controlBehavior": 2,
+      "maxQueueingTimeMs": 500,
+      "clusterMode": false
+    },
+    {
+      "resource": "POST:/api/social/comment",
+      "limitApp": "default",
+      "grade": 1,
+      "count": 600,
+      "strategy": 0,
+      "controlBehavior": 2,
+      "maxQueueingTimeMs": 800,
+      "clusterMode": false
+    },
+    {
+      "resource": "GET:/api/social/ranking",
+      "limitApp": "default",
+      "grade": 1,
+      "count": 800,
+      "strategy": 0,
+      "controlBehavior": 2,
+      "maxQueueingTimeMs": 1000,
+      "clusterMode": false
+    }
+  ],
+  "degradeRules": [
+    {
+      "resource": "GET:/api/social/feed",
+      "grade": 0,
+      "count": 250,
+      "slowRatioThreshold": 1.0,
+      "timeWindow": 10,
+      "minRequestAmount": 5,
+      "statIntervalMs": 1000
+    },
+    {
+      "resource": "POST:/api/social/post",
+      "grade": 1,
+      "count": 0.5,
+      "timeWindow": 10,
+      "minRequestAmount": 5,
+      "statIntervalMs": 1000
+    },
+    {
+      "resource": "GET:/api/social/ranking",
+      "grade": 0,
+      "count": 300,
+      "slowRatioThreshold": 1.0,
+      "timeWindow": 10,
+      "minRequestAmount": 5,
+      "statIntervalMs": 1000
+    },
+    {
+      "resource": "POST:/api/social/like",
+      "grade": 2,
+      "count": 50,
+      "timeWindow": 30,
+      "minRequestAmount": 5,
+      "statIntervalMs": 1000
+    }
+  ],
+  "systemRules": [
+    { "highestSystemLoad": 8, "avgRt": 50, "maxThread": 200, "qps": 3000, "highestCpuUsage": 0.8 }
+  ],
+  "authorityRules": [
+    {
+      "resource": "GET:/api/social/internal/friends/{userId}",
+      "limitApp": "wordbuddy-gateway,wordbuddy-stats,wordbuddy-notify",
+      "strategy": 0
+    },
+    {
+      "resource": "POST:/api/social/internal/event",
+      "limitApp": "wordbuddy-gateway,wordbuddy-gamify",
+      "strategy": 0
+    }
+  ],
+  "paramFlowRules": [
+    {
+      "resource": "POST:/api/social/post",
+      "grade": 1,
+      "count": 5,
+      "paramIdx": 0,
+      "paramFlowItemList": [
+        { "object": "0", "classType": "java.lang.String", "count": 5 }
+      ],
+      "durationInSec": 60,
+      "note": "per-userId post: 5/min (anti-spam)"
+    },
+    {
+      "resource": "POST:/api/social/like",
+      "grade": 1,
+      "count": 60,
+      "paramIdx": 0,
+      "paramFlowItemList": [
+        { "object": "0", "classType": "java.lang.String", "count": 60 }
+      ],
+      "durationInSec": 60,
+      "note": "per-userId like: 60/min (idempotency key on like idempotent)"
+    },
+    {
+      "resource": "POST:/api/social/friends/add",
+      "grade": 1,
+      "count": 10,
+      "paramIdx": 0,
+      "paramFlowItemList": [
+        { "object": "0", "classType": "java.lang.String", "count": 10 }
+      ],
+      "durationInSec": 60,
+      "note": "per-userId friend-add: 10/min"
+    }
+  ]
+}

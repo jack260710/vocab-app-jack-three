@@ -1,0 +1,60 @@
+==========================================================================
+  词伴 WordBuddy 已部署 (release: {{ .Release.Name }} @ ns {{ .Release.Namespace }})
+==========================================================================
+
+▌高可用总览 — 目标 99.999% (年停机 < 5.3 分钟)
+  ✓ 每服务 3 副本 (gateway 5 副本)，跨可用区打散 (topologySpreadConstraints
+    on topology.kubernetes.io/zone, maxSkew 1) + 主机级反亲和
+  ✓ PodDisruptionBudget minAvailable 2/4 —— 节点维护 / 自动伸缩时
+    保护最小可用副本，自愿中断不击穿 SLA
+  ✓ HPA min3 max10 (gateway max20)，CPU 70% / MEM 80% 触发，
+    支撑 10 万并发突发；scaleUp 立即扩容、scaleDown 5min 平滑
+  ✓ liveness/readiness/startup 探针指向 /actuator/health*，
+    故障 <30s 摘流、<60s 重启，加速故障转移
+  ✓ RollingUpdate maxSurge 1 / maxUnavailable 0 —— 发布零中断
+  ✓ preStop sleep 10 + terminationGracePeriod 60 —— 优雅下线
+  ✓ NetworkPolicy deny-all + 显式放行 (仅 gateway/同 ns/监控) —— 等保隔离
+  ✓ TLS1.3 全链路加密 (nginx.ingress ssl-protocols TLSv1.3)
+  ✓ 蓝绿/金丝雀基于 Argo Rollouts + AnalysisTemplate
+    (5xx < 0.1%、p99 < 300ms 自动回滚)
+  ✓ 应用层幂等 (idempotency-key) 保证最终一致
+
+▌DR 多集群容灾 (RTO ≤ 5min)
+  global.dr 控制主/备集群流量权重:
+    primaryWeight:   {{ .Values.global.dr.primaryWeight }}
+    secondaryWeight: {{ .Values.global.dr.secondaryWeight }}
+    secondaryCluster: {{ .Values.global.dr.secondaryCluster }}
+
+  切换灾备集群:
+    helm upgrade {{ .Release.Name }} . \
+      --set global.dr.enabled=true \
+      --set global.dr.primaryWeight=0 \
+      --set global.dr.secondaryWeight=100
+  (配合全局 DNS / GSLB 权重切换，可在 5 分钟内完成 RTO)
+
+▌对外入口 (TLS1.3)
+{{- range .Values.ingress.hosts }}
+  https://{{ .host }}
+{{- end }}
+
+▌服务清单 ({{ len .Values.services }} 个)
+{{- range $name, $svc := .Values.services }}
+{{- if $svc.enabled }}
+  - {{ printf "%-10s" $svc.name }} replicas={{ $svc.replicaCount }} strategy={{ $svc.strategy }} port={{ $svc.service.port }}
+{{- end }}
+{{- end }}
+
+▌校验发布状态
+  kubectl rollout status deploy/{{ .Release.Name }}-gateway -n {{ .Release.Namespace }}
+  kubectl get hpa,pdb,rollout -n {{ .Release.Namespace }} -l app.kubernetes.io/part-of=wordbuddy
+
+▌Argo Rollouts 蓝绿/金丝雀手工推进 (autoPromotionEnabled=false)
+  argo rollouts get rollout {{ .Release.Name }}-learning -n {{ .Release.Namespace }}
+  argo rollouts promote {{ .Release.Name }}-learning -n {{ .Release.Namespace }}
+  argo rollouts abort   {{ .Release.Name }}-learning -n {{ .Release.Namespace }}
+
+▌密钥说明
+  敏感凭据通过 SealedSecrets / External Secrets Operator 注入，
+  详见 templates/secret-placeholder.yaml，未内联任何明文密钥。
+
+==========================================================================

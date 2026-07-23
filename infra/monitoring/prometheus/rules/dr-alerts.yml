@@ -1,0 +1,118 @@
+# 词伴 WordBuddy - 灾备 (DR) 告警规则
+# 覆盖跨集群复制延迟 (PG/Redis/Kafka mirror) + DR 站点可达性
+# 关注 RPO 突破与 DR 站点健康
+groups:
+  - name: wordbuddy-dr-replication
+    interval: 30s
+    rules:
+      # PG 跨集群复制延迟 > 60s (RPO 突破)
+      - alert: DRPostgresReplicationLagBreach
+        expr: |
+          pg_replication_lag{cluster="wordbuddy-primary",role="dr"} > 60
+          or
+          pg_stat_replication_replay_lag_seconds{cluster="wordbuddy-primary",role="dr"} > 60
+        for: 1m
+        labels:
+          severity: critical
+          team: dr
+          category: rpo
+        annotations:
+          summary: "PG 跨集群复制延迟突破 RPO (60s)"
+          description: "主->DR PG 复制延迟 {{ $value }}s > 60s, DR 切换将丢失超过 1 分钟数据, RPO SLA 突破。"
+          runbook: "https://runbooks.wordbuddy.cn/dr/pg-repl-rpo"
+
+      # Redis 跨集群同步延迟 > 60s
+      - alert: DRRedisReplicationLagBreach
+        expr: |
+          redis_replication_lag_seconds{cluster="wordbuddy-primary",role="dr"} > 60
+          or
+          redis_master_repl_offset{cluster="wordbuddy-primary"} - redis_slave_repl_offset{cluster="wordbuddy-dr"} > 100000
+        for: 1m
+        labels:
+          severity: critical
+          team: dr
+          category: rpo
+        annotations:
+          summary: "Redis 跨集群同步延迟突破 RPO (60s)"
+          description: "主->DR Redis 同步延迟 {{ $value }}s > 60s, DR 切换将丢失缓存数据。"
+          runbook: "https://runbooks.wordbuddy.cn/dr/redis-repl-rpo"
+
+      # Kafka MirrorMaker2 跨集群复制延迟 > 60s
+      - alert: DRKafkaMirrorLagBreach
+        expr: |
+          sum by(topic) (
+            kafka_connect_metrics_record_error_total{connector=~"mirror.*"}
+            or
+            kafka_mirror_source_lag{cluster="wordbuddy-dr"}
+          ) > 60
+          or
+          sum by(topic) (
+            kafka_consumergroup_lag{consumergroup=~"mirrormaker.*"}
+          ) > 100000
+        for: 2m
+        labels:
+          severity: critical
+          team: dr
+          category: rpo
+        annotations:
+          summary: "Kafka MirrorMaker 跨集群复制延迟突破 RPO (60s)"
+          description: "topic {{ $labels.topic }} 跨集群镜像延迟/积压超阈值, DR 切换将丢失消息流。"
+          runbook: "https://runbooks.wordbuddy.cn/dr/kafka-mirror-rpo"
+
+      # DR 站点整体不可达 (blackbox 探针失败)
+      - alert: DRSiteUnreachable
+        expr: |
+          probe_success{probe_type="dr-site"} == 0
+        for: 2m
+        labels:
+          severity: critical
+          team: dr
+          category: dr-site
+        annotations:
+          summary: "DR 站点不可达"
+          description: "DR 站点 {{ $labels.target }} 健康探针连续失败 2 分钟, DR 容灾能力受损。"
+          runbook: "https://runbooks.wordbuddy.cn/dr/site-unreachable"
+
+      # DR 站点 TLS 证书问题
+      - alert: DRSiteCertExpiring
+        expr: |
+          probe_ssl_earliest_cert_expiry{target=~".*dr-api.*"} - time() < 86400 * 30
+        for: 1h
+        labels:
+          severity: warning
+          team: dr
+          category: cert
+        annotations:
+          summary: "DR 站点证书即将过期"
+          description: "DR 站点证书将在 {{ $value | humanizeDuration }} 后过期, 需提前续签。"
+
+      # 复制链路断开 (pg/redis/kafka 复制状态非 active)
+      - alert: DRReplicationBroken
+        expr: |
+          pg_stat_replication_state{cluster="wordbuddy-primary",state!="streaming"} == 1
+          or
+          redis_replication_connected{cluster="wordbuddy-primary",role="dr"} == 0
+          or
+          kafka_connect_connector_state{connector=~"mirror.*",state!="RUNNING"} == 1
+        for: 3m
+        labels:
+          severity: critical
+          team: dr
+          category: replication
+        annotations:
+          summary: "DR 复制链路断开"
+          description: "主->DR 复制链路非运行状态持续 3 分钟, DR 数据正在与主集群脱节。"
+          runbook: "https://runbooks.wordbuddy.cn/dr/replication-broken"
+
+      # DR 切换演练窗口监控 (人为标记的 failover 演练)
+      - alert: DRFailoverDrillInProgress
+        expr: |
+          wordbuddy_dr_drill_active == 1
+        for: 0m
+        labels:
+          severity: info
+          team: dr
+          category: drill
+        annotations:
+          summary: "DR 切换演练进行中"
+          description: "检测到 DR 演练标记, 相关告警应结合演练计划评估。"

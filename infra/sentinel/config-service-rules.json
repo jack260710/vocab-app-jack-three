@@ -1,0 +1,101 @@
+{
+  "datasource": "file",
+  "service": "config-service",
+  "app": "wordbuddy-config",
+  "clusterMode": false,
+  "note": "Dynamic config center. Read-mostly with long-poll; admin writes go through gateway only.",
+  "flowRules": [
+    {
+      "resource": "GET:/api/config/{namespace}/{key}",
+      "limitApp": "default",
+      "grade": 1,
+      "count": 3000,
+      "strategy": 0,
+      "controlBehavior": 0,
+      "clusterMode": false
+    },
+    {
+      "resource": "GET:/api/config/{namespace}",
+      "limitApp": "default",
+      "grade": 1,
+      "count": 2000,
+      "strategy": 0,
+      "controlBehavior": 0,
+      "clusterMode": false
+    },
+    {
+      "resource": "POST:/api/config/{namespace}/{key}",
+      "limitApp": "default",
+      "grade": 1,
+      "count": 100,
+      "strategy": 0,
+      "controlBehavior": 0,
+      "clusterMode": false
+    },
+    {
+      "resource": "GET:/api/config/watch",
+      "limitApp": "default",
+      "grade": 1,
+      "count": 5000,
+      "strategy": 0,
+      "controlBehavior": 0,
+      "clusterMode": false,
+      "note": "long-poll watch; concurrency bounded by maxThread instead"
+    }
+  ],
+  "degradeRules": [
+    {
+      "resource": "GET:/api/config/{namespace}/{key}",
+      "grade": 0,
+      "count": 150,
+      "slowRatioThreshold": 1.0,
+      "timeWindow": 10,
+      "minRequestAmount": 5,
+      "statIntervalMs": 1000
+    },
+    {
+      "resource": "POST:/api/config/{namespace}/{key}",
+      "grade": 1,
+      "count": 0.3,
+      "timeWindow": 20,
+      "minRequestAmount": 5,
+      "statIntervalMs": 1000
+    },
+    {
+      "resource": "POST:/api/config/{namespace}/{key}",
+      "grade": 2,
+      "count": 5,
+      "timeWindow": 60,
+      "minRequestAmount": 5,
+      "statIntervalMs": 1000
+    }
+  ],
+  "systemRules": [
+    { "highestSystemLoad": 8, "avgRt": 50, "maxThread": 300, "qps": 5000, "highestCpuUsage": 0.8 }
+  ],
+  "authorityRules": [
+    {
+      "resource": "POST:/api/config/{namespace}/{key}",
+      "limitApp": "wordbuddy-gateway,wordbuddy-admin",
+      "strategy": 0
+    },
+    {
+      "resource": "GET:/api/config/internal/all",
+      "limitApp": "wordbuddy-gateway,wordbuddy-monitor",
+      "strategy": 0
+    }
+  ],
+  "paramFlowRules": [
+    {
+      "resource": "GET:/api/config/{namespace}/{key}",
+      "grade": 1,
+      "count": 200,
+      "paramIdx": 0,
+      "paramFlowItemList": [
+        { "object": "0", "classType": "java.lang.String", "count": 200 }
+      ],
+      "durationInSec": 60,
+      "note": "per-namespace read: 200/min (hot key protection)"
+    }
+  ]
+}

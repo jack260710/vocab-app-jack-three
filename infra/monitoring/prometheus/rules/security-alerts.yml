@@ -1,0 +1,218 @@
+# 词伴 WordBuddy - 安全告警规则
+# 覆盖 401/403 异常 / 暴力破解 / WAF / 审计日志缺口 / 证书过期
+groups:
+  - name: wordbuddy-security-access
+    interval: 30s
+    rules:
+      # 401/403 激增 > 500/min (鉴权异常风暴)
+      - alert: AuthFailureSpike
+        expr: |
+          sum(rate(http_server_requests_seconds_count{status=~"401|403"}[1m])) by (service) * 60 > 500
+        for: 2m
+        labels:
+          severity: critical
+          team: security
+          category: auth
+        annotations:
+          summary: "{{ $labels.service }} 401/403 异常激增"
+          description: "服务 {{ $labels.service }} 401/403 每分钟 {{ $value }} > 500, 可能存在凭证爆破/扫描攻击。"
+          runbook: "https://runbooks.wordbuddy.cn/security/auth-spike"
+
+      # 登录暴力破解: 单 IP 5 分钟失败 > 20 次
+      - alert: LoginBruteForceDetected
+        expr: |
+          sum by (source_ip) (
+            increase(wordbuddy_login_failure_total[5m])
+          ) > 20
+        for: 1m
+        labels:
+          severity: critical
+          team: security
+          category: bruteforce
+        annotations:
+          summary: "登录暴力破解: IP {{ $labels.source_ip }}"
+          description: "IP {{ $labels.source_ip }} 5 分钟内登录失败 {{ $value }} 次 > 20, 疑似暴力破解。"
+          runbook: "https://runbooks.wordbuddy.cn/security/brute-force"
+
+      # 单 IP 429 限流命中 (扫描/爬虫)
+      - alert: RateLimitPerIPHigh
+        expr: |
+          sum by (source_ip) (
+            increase(http_server_requests_seconds_count{status="429"}[5m])
+          ) > 1000
+        for: 5m
+        labels:
+          severity: warning
+          team: security
+          category: ratelimit
+        annotations:
+          summary: "IP {{ $labels.source_ip }} 触发大量限流"
+          description: "IP {{ $labels.source_ip }} 5 分钟被限流 {{ $value }} 次, 疑似异常流量。"
+
+  - name: wordbuddy-security-waf
+    interval: 30s
+    rules:
+      # WAF SQLi 规则命中 > 0
+      - alert: WAFSQLiDetected
+        expr: |
+          increase(wordbuddy_waf_matches_total{rule_type="sqli"}[5m]) > 0
+        for: 0m
+        labels:
+          severity: critical
+          team: security
+          category: sqli
+        annotations:
+          summary: "WAF 检测到 SQL 注入攻击"
+          description: "5 分钟内 SQLi 规则命中 {{ $value }} 次, 攻击源需封禁并审计。"
+          runbook: "https://runbooks.wordbuddy.cn/security/waf-sqli"
+
+      # WAF XSS 命中
+      - alert: WAFXSSDetected
+        expr: |
+          increase(wordbuddy_waf_matches_total{rule_type="xss"}[5m]) > 0
+        for: 0m
+        labels:
+          severity: warning
+          team: security
+          category: xss
+        annotations:
+          summary: "WAF 检测到 XSS 攻击"
+          description: "5 分钟内 XSS 规则命中 {{ $value }} 次。"
+
+      # WAF 路径遍历/命令注入
+      - alert: WAFTraversalDetected
+        expr: |
+          increase(wordbuddy_waf_matches_total{rule_type=~"lfi|rfi|rce"}[5m]) > 0
+        for: 0m
+        labels:
+          severity: critical
+          team: security
+          category: injection
+        annotations:
+          summary: "WAF 检测到高危攻击 (LFI/RFI/RCE)"
+          description: "5 分钟内高危规则命中 {{ $value }} 次。"
+
+  - name: wordbuddy-security-audit
+    interval: 30s
+    rules:
+      # 审计日志缺口: 工作时间 (9-22 点) 5 分钟无审计事件 = 等保违规
+      - alert: AuditLogGap
+        expr: |
+          (
+            sum(increase(wordbuddy_audit_events_total[5m])) == 0
+          )
+          and on()
+          (hour() >= 9 and hour() < 22)
+          and on()
+          (day_of_week() >= 1 and day_of_week() <= 5)
+        for: 5m
+        labels:
+          severity: critical
+          team: security
+          category: audit
+        annotations:
+          summary: "审计日志出现 5 分钟缺口"
+          description: "工作时间 5 分钟内无审计事件, 等保合规要求审计全量记录, 可能为审计链路断裂或业务异常停摆。"
+          runbook: "https://runbooks.wordbuddy.cn/security/audit-gap"
+
+      # 审计日志写入失败
+      - alert: AuditLogWriteFailure
+        expr: |
+          increase(wordbuddy_audit_write_errors_total[5m]) > 10
+        for: 1m
+        labels:
+          severity: critical
+          team: security
+          category: audit
+        annotations:
+          summary: "审计日志写入失败"
+          description: "5 分钟内审计写入失败 {{ $value }} 次, 审计数据可能丢失。"
+
+      # 审计日志延迟过大 (异步落盘)
+      - alert: AuditLogLatencyHigh
+        expr: |
+          histogram_quantile(0.99,
+            sum(rate(wordbuddy_audit_write_duration_seconds_bucket[5m])) by (le)
+          ) > 1
+        for: 5m
+        labels:
+          severity: warning
+          team: security
+          category: audit
+        annotations:
+          summary: "审计日志写入延迟过高"
+          description: "审计写入 p99 延迟 {{ $value }}s > 1s。"
+
+  - name: wordbuddy-security-certs
+    interval: 5m
+    rules:
+      # 证书 30 天内过期
+      - alert: TLSCertExpiringSoon
+        expr: |
+          probe_ssl_earliest_cert_expiry - time() < 86400 * 30
+        for: 1h
+        labels:
+          severity: warning
+          team: security
+          category: cert
+        annotations:
+          summary: "TLS 证书即将过期 (30 天)"
+          description: "目标 {{ $labels.target }} 证书将在 {{ $value | humanizeDuration }} 后过期。"
+          runbook: "https://runbooks.wordbuddy.cn/security/cert-expiry"
+
+      # 证书 7 天内过期 (critical)
+      - alert: TLSCertExpiringCritical
+        expr: |
+          probe_ssl_earliest_cert_expiry - time() < 86400 * 7
+        for: 1h
+        labels:
+          severity: critical
+          team: security
+          category: cert
+        annotations:
+          summary: "TLS 证书 7 天内过期"
+          description: "目标 {{ $labels.target }} 证书将在 {{ $value | humanizeDuration }} 后过期, 必须立即续签。"
+
+      # TLS 协议版本不合规 (非 1.3)
+      - alert: TLSVersionNonCompliant
+        expr: |
+          probe_tls_version_info{version!~"TLS 1.3"} == 1
+        for: 10m
+        labels:
+          severity: warning
+          team: security
+          category: tls
+        annotations:
+          summary: "TLS 协议版本不合规"
+          description: "目标 {{ $labels.target }} 使用 {{ $labels.version }}, 不符合 TLS1.3 合规要求。"
+
+  - name: wordbuddy-security-anomaly
+    interval: 30s
+    rules:
+      # 异常数据导出量 (大批量查询)
+      - alert: AbnormalDataExport
+        expr: |
+          sum by (user_id) (
+            increase(wordbuddy_vocabulary_export_total[10m])
+          ) > 10000
+        for: 5m
+        labels:
+          severity: warning
+          team: security
+          category: dataloss
+        annotations:
+          summary: "异常数据导出量"
+          description: "用户 {{ $labels.user_id }} 10 分钟内导出 {{ $value }} 条, 疑似数据爬取。"
+
+      # 特权账户登录 (运维通道)
+      - alert: PrivilegedLogin
+        expr: |
+          increase(wordbuddy_privileged_login_total[5m]) > 0
+        for: 0m
+        labels:
+          severity: info
+          team: security
+          category: privileged
+        annotations:
+          summary: "特权账户登录"
+          description: "检测到特权账户登录, 请确认是否为授权操作。"

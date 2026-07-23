@@ -1,0 +1,158 @@
+{{/*
+Redis Cluster — 6 节点 (3 主 3 从), 跨 AZ 反亲和, PDB, 持久化。
+init 容器在集群启动后执行 redis-cli --cluster create 组建集群。
+生产推荐 bitnami/redis-cluster。
+*/}}
+{{- if .Values.redisCluster.enabled }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: wordbuddy-redis
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: wordbuddy-redis
+spec:
+  minAvailable: {{ .Values.redisCluster.pdb.minAvailable }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: wordbuddy-redis
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: wordbuddy-redis
+  labels:
+    app.kubernetes.io/name: wordbuddy-redis
+spec:
+  type: ClusterIP
+  clusterIP: None
+  ports:
+    - { name: redis, port: {{ .Values.redisCluster.port }}, targetPort: 6379 }
+    - { name: bus, port: {{ .Values.redisCluster.busPort }}, targetPort: 16379 }
+  selector:
+    app.kubernetes.io/name: wordbuddy-redis
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: wordbuddy-redis
+  labels:
+    app.kubernetes.io/name: wordbuddy-redis
+    app.kubernetes.io/part-of: wordbuddy-infra
+spec:
+  serviceName: wordbuddy-redis
+  replicas: {{ mul .Values.redisCluster.masters (add .Values.redisCluster.replicasPerMaster 1) }}
+  podManagementPolicy: Parallel
+  updateStrategy:
+    type: RollingUpdate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: wordbuddy-redis
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: wordbuddy-redis
+        app.kubernetes.io/part-of: wordbuddy-infra
+    spec:
+      serviceAccountName: wordbuddy-redis
+      {{- with .Values.global.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      terminationGracePeriodSeconds: 60
+      affinity:
+        podAntiAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - labelSelector:
+                matchLabels:
+                  app.kubernetes.io/name: wordbuddy-redis
+              topologyKey: topology.kubernetes.io/zone
+      topologySpreadConstraints:
+        {{- range .Values.topologySpreadConstraints }}
+        - maxSkew: {{ .maxSkew }}
+          topologyKey: {{ .topologyKey }}
+          whenUnsatisfiable: {{ .whenUnsatisfiable }}
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: wordbuddy-redis
+        {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 999
+        runAsGroup: 999
+        fsGroup: 999
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        # 等所有 Pod 起来后组建 cluster (仅在 ordinal 0 上执行一次)
+        - name: cluster-init
+          image: {{ .Values.redisCluster.image }}
+          command:
+            - /bin/sh
+            - -c
+            - |
+              set -e
+              if [ "$(hostname)" = "wordbuddy-redis-0" ]; then
+                sleep 30
+                NODES=""
+                for i in 0 1 2 3 4 5; do
+                  NODES="$NODES wordbuddy-redis-$i.wordbuddy-redis:6379"
+                done
+                yes yes | redis-cli --cluster create $NODES \
+                  --cluster-replicas {{ .Values.redisCluster.replicasPerMaster }}
+              fi
+              echo "cluster init done"
+      containers:
+        - name: redis
+          image: {{ .Values.redisCluster.image }}
+          imagePullPolicy: IfNotPresent
+          ports:
+            - { name: redis, containerPort: 6379 }
+            - { name: bus, containerPort: 16379 }
+          command: ["redis-server"]
+          args:
+            - --cluster-enabled yes
+            - --cluster-config-file nodes.conf
+            - --cluster-node-timeout 5000
+            - --appendonly yes
+            - --requirepass $(REDIS_PASSWORD)
+            - --masterauth $(REDIS_PASSWORD)
+          env:
+            - name: REDIS_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: wordbuddy-redis-secrets, key: redis-password }
+          readinessProbe:
+            exec: { command: ["redis-cli", "-a", "$(REDIS_PASSWORD)", "ping"] }
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          livenessProbe:
+            exec: { command: ["redis-cli", "-a", "$(REDIS_PASSWORD)", "ping"] }
+            initialDelaySeconds: 30
+            periodSeconds: 20
+          resources:
+            {{- toYaml .Values.redisCluster.resources | nindent 12 }}
+          volumeMounts:
+            - { name: data, mountPath: /data }
+  volumeClaimTemplates:
+    {{- if .Values.redisCluster.persistence.enabled }}
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        storageClassName: {{ .Values.global.storageClass }}
+        resources:
+          requests:
+            storage: {{ .Values.redisCluster.persistence.size }}
+    {{- else }}
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: 1Gi
+    {{- end }}
+{{- end }}

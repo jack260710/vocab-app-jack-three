@@ -1,0 +1,106 @@
+# =============================================================================
+# 词伴 WordBuddy 有状态基础设施 Values
+# 所有组件均 HA: 3+ 副本 / 跨可用区打散 / PDB minAvailable 2 / 持久化
+# 生产建议优先采用官方 Operator 管理，本清单提供裸 HA Manifest 作为兜底。
+#   - PostgreSQL : Zalando postgres-operator (Patroni + Spilo)
+#   - Redis      : bitnami/redis-cluster
+#   - Kafka      : Strimzi (KRaft) 或 bitnami/kafka
+#   - MinIO      : MinIO Operator
+#   - ES         : Elastic Cloud on K8s (ECK)
+# =============================================================================
+
+global:
+  storageClass: standard
+  imagePullSecrets:
+    - name: wordbuddy-registry
+  timezone: Asia/Shanghai
+
+# PostgreSQL (Patroni) — 同步复制，3 节点跨 AZ，主从自动故障切换
+patroni:
+  enabled: true
+  replicas: 3
+  synchronousReplication: true
+  spiloImage: registry.opensource.zalan.do/acid/spilo-15:2.1-p9
+  image: postgres:15.4-alpine
+  storage: 100Gi
+  port: 5432
+  superuser: postgres
+  pdb:
+    minAvailable: 2
+  resources:
+    requests: { cpu: "1", memory: 2Gi }
+    limits: { cpu: "4", memory: 8Gi }
+
+# Redis Cluster — 3 主 3 从，6 节点跨 AZ
+redisCluster:
+  enabled: true
+  image: redis:7.2-alpine
+  masters: 3
+  replicasPerMaster: 1
+  totalNodes: 6
+  persistence:
+    enabled: true
+    size: 20Gi
+  port: 6379
+  busPort: 16379
+  pdb:
+    minAvailable: 2
+  resources:
+    requests: { cpu: 250m, memory: 512Mi }
+    limits: { cpu: "2", memory: 2Gi }
+
+# Kafka (KRaft, 无 ZooKeeper) — 3 broker, RF=3,minISR=2
+kafka:
+  enabled: true
+  image: bitnami/kafka:3.6
+  brokers: 3
+  kraft: true
+  replicationFactor: 3
+  minInSyncReplicas: 2
+  storage: 50Gi
+  clientPort: 9092
+  controllerPort: 9093
+  pdb:
+    minAvailable: 2
+  resources:
+    requests: { cpu: 500m, memory: 1Gi }
+    limits: { cpu: "2", memory: 4Gi }
+
+# MinIO — 4 节点 EC, 满足最小纠删码要求
+minio:
+  enabled: true
+  image: minio/minio:RELEASE.2024-01-05T22-17-24Z
+  replicas: 4
+  storage: 200Gi
+  port: 9000
+  consolePort: 9001
+  pdb:
+    minAvailable: 2
+  resources:
+    requests: { cpu: 250m, memory: 512Mi }
+    limits: { cpu: "2", memory: 4Gi }
+
+# Elasticsearch — 3 节点 (master+data), 跨 AZ, 至少 1 副本分片
+elasticsearch:
+  enabled: true
+  image: docker.elastic.co/elasticsearch/elasticsearch:8.11.3
+  replicas: 3
+  storage: 100Gi
+  port: 9200
+  transportPort: 9300
+  clusterName: wordbuddy
+  discoveryType: multi-node
+  pdb:
+    minAvailable: 2
+  resources:
+    requests: { cpu: "1", memory: 2Gi }
+    limits: { cpu: "4", memory: 8Gi }
+
+# 跨可用区打散 (所有有状态组件复用)
+topologySpreadConstraints:
+  - maxSkew: 1
+    topologyKey: topology.kubernetes.io/zone
+    whenUnsatisfiable: ScheduleAnyway
+  - maxSkew: 1
+    topologyKey: kubernetes.io/hostname
+    whenUnsatisfiable: ScheduleAnyway

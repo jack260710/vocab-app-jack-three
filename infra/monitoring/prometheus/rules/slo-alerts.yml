@@ -1,0 +1,231 @@
+# 词伴 WordBuddy - SLO 燃烧率告警规则
+# 基于 Google SRE Workbook: 99.999% 可用性 + p99<300ms 延迟
+# 多窗口多燃烧率 (multi-window multi-burn-rate)
+groups:
+  - name: wordbuddy-slo-recording
+    interval: 30s
+    rules:
+      # 可用性 SLO: 请求成功率 (非 5xx 视为成功)
+      - record: wordbuddy:request_success:ratio_rate5m
+        expr: |
+          sum by (service) (rate(http_server_requests_seconds_count{status!~"5.."}[5m]))
+          /
+          clamp_min(sum by (service) (rate(http_server_requests_seconds_count[5m])), 1)
+
+      - record: wordbuddy:request_success:ratio_rate1h
+        expr: |
+          sum by (service) (rate(http_server_requests_seconds_count{status!~"5.."}[1h]))
+          /
+          clamp_min(sum by (service) (rate(http_server_requests_seconds_count[1h])), 1)
+
+      - record: wordbuddy:request_success:ratio_rate6h
+        expr: |
+          sum by (service) (rate(http_server_requests_seconds_count{status!~"5.."}[6h]))
+          /
+          clamp_min(sum by (service) (rate(http_server_requests_seconds_count[6h])), 1)
+
+      - record: wordbuddy:request_success:ratio_rate1d
+        expr: |
+          sum by (service) (rate(http_server_requests_seconds_count{status!~"5.."}[1d]))
+          /
+          clamp_min(sum by (service) (rate(http_server_requests_seconds_count[1d])), 1)
+
+      # 错误率 (1 - 成功率)
+      - record: wordbuddy:request_error:ratio_rate5m
+        expr: 1 - wordbuddy:request_success:ratio_rate5m
+      - record: wordbuddy:request_error:ratio_rate1h
+        expr: 1 - wordbuddy:request_success:ratio_rate1h
+      - record: wordbuddy:request_error:ratio_rate6h
+        expr: 1 - wordbuddy:request_success:ratio_rate6h
+      - record: wordbuddy:request_error:ratio_rate1d
+        expr: 1 - wordbuddy:request_success:ratio_rate1d
+
+      # 错误预算燃烧率 (当前错误率 / 允许错误率 0.00001)
+      - record: wordbuddy:error_budget:burn_rate5m
+        expr: wordbuddy:request_error:ratio_rate5m / (1 - 0.99999)
+      - record: wordbuddy:error_budget:burn_rate1h
+        expr: wordbuddy:request_error:ratio_rate1h / (1 - 0.99999)
+      - record: wordbuddy:error_budget:burn_rate6h
+        expr: wordbuddy:request_error:ratio_rate6h / (1 - 0.99999)
+      - record: wordbuddy:error_budget:burn_rate1d
+        expr: wordbuddy:request_error:ratio_rate1d / (1 - 0.99999)
+
+      # 延迟 SLO: 300ms 内请求占比
+      - record: wordbuddy:latency_under_300ms:ratio_rate5m
+        expr: |
+          sum by (service) (rate(http_server_requests_seconds_bucket{le="0.3"}[5m]))
+          /
+          clamp_min(sum by (service) (rate(http_server_requests_seconds_count[5m])), 1)
+      - record: wordbuddy:latency_under_300ms:ratio_rate1h
+        expr: |
+          sum by (service) (rate(http_server_requests_seconds_bucket{le="0.3"}[1h]))
+          /
+          clamp_min(sum by (service) (rate(http_server_requests_seconds_count[1h])), 1)
+      - record: wordbuddy:latency_under_300ms:ratio_rate6h
+        expr: |
+          sum by (service) (rate(http_server_requests_seconds_bucket{le="0.3"}[6h]))
+          /
+          clamp_min(sum by (service) (rate(http_server_requests_seconds_count[6h])), 1)
+      - record: wordbuddy:latency_under_300ms:ratio_rate1d
+        expr: |
+          sum by (service) (rate(http_server_requests_seconds_bucket{le="0.3"}[1d]))
+          /
+          clamp_min(sum by (service) (rate(http_server_requests_seconds_count[1d])), 1)
+
+      # 延迟错误率 (超过 300ms 的比例)
+      - record: wordbuddy:latency_error:ratio_rate5m
+        expr: 1 - wordbuddy:latency_under_300ms:ratio_rate5m
+      - record: wordbuddy:latency_error:ratio_rate1h
+        expr: 1 - wordbuddy:latency_under_300ms:ratio_rate1h
+      - record: wordbuddy:latency_error:ratio_rate6h
+        expr: 1 - wordbuddy:latency_under_300ms:ratio_rate6h
+      - record: wordbuddy:latency_error:ratio_rate1d
+        expr: 1 - wordbuddy:latency_under_300ms:ratio_rate1d
+
+      # 延迟错误预算燃烧率 (允许 1% 超时)
+      - record: wordbuddy:latency_budget:burn_rate5m
+        expr: wordbuddy:latency_error:ratio_rate5m / (1 - 0.99)
+      - record: wordbuddy:latency_budget:burn_rate1h
+        expr: wordbuddy:latency_error:ratio_rate1h / (1 - 0.99)
+      - record: wordbuddy:latency_budget:burn_rate6h
+        expr: wordbuddy:latency_error:ratio_rate6h / (1 - 0.99)
+      - record: wordbuddy:latency_budget:burn_rate1d
+        expr: wordbuddy:latency_error:ratio_rate1d / (1 - 0.99)
+
+      # 30 天错误预算剩余 (用于看板)
+      - record: wordbuddy:error_budget:remaining_30d
+        expr: |
+          1 - (
+            wordbuddy:request_error:ratio_rate1d / (1 - 0.99999)
+          )
+
+  - name: wordbuddy-slo-availability-alerts
+    interval: 30s
+    rules:
+      # 可用性 SLO - 快速燃烧 (page): 5m AND 1h > 14.4x
+      # 含义: 1 小时耗尽 2% 年度预算 (14.4x = 1/(5%/1h)... 标准阈值)
+      - alert: SLOAvailabilityBurnRateFast
+        expr: |
+          (
+            wordbuddy:error_budget:burn_rate5m > 14.4
+            and wordbuddy:error_budget:burn_rate1h > 14.4
+          )
+        for: 2m
+        labels:
+          severity: critical
+          team: service
+          category: slo
+          slo: availability-99.999
+          burn: fast
+        annotations:
+          summary: "{{ $labels.service }} 可用性 SLO 快速燃烧 (page)"
+          description: "99.999% 可用性 SLO: 5m+1h 双窗口燃烧率 > 14.4x, 1 小时内将耗尽 2% 年度错误预算。"
+          runbook: "https://runbooks.wordbuddy.cn/slo/availability-burn-fast"
+
+      # 可用性 SLO - 慢速燃烧 (ticket): 6h AND 1d > 6x
+      - alert: SLOAvailabilityBurnRateSlow
+        expr: |
+          (
+            wordbuddy:error_budget:burn_rate6h > 6
+            and wordbuddy:error_budget:burn_rate1d > 6
+          )
+        for: 15m
+        labels:
+          severity: warning
+          team: service
+          category: slo
+          slo: availability-99.999
+          burn: slow
+        annotations:
+          summary: "{{ $labels.service }} 可用性 SLO 慢速燃烧 (ticket)"
+          description: "99.999% 可用性 SLO: 6h+1d 双窗口燃烧率 > 6x, 1 天内将耗尽 5% 年度错误预算。"
+          runbook: "https://runbooks.wordbuddy.cn/slo/availability-burn-slow"
+
+      # 错误预算耗尽
+      - alert: SLOErrorBudgetExhausted
+        expr: |
+          wordbuddy:error_budget:remaining_30d < 0
+        for: 5m
+        labels:
+          severity: critical
+          team: service
+          category: slo
+          slo: availability-99.999
+        annotations:
+          summary: "{{ $labels.service }} 年度错误预算已耗尽"
+          description: "错误预算剩余 < 0, SLO 已被违反, 应冻结功能发布, 仅允许修复性变更。"
+          runbook: "https://runbooks.wordbuddy.cn/slo/budget-exhausted"
+
+      # 错误预算低水位 (<25% 触发发布冻结建议)
+      - alert: SLOErrorBudgetLow
+        expr: |
+          wordbuddy:error_budget:remaining_30d < 0.25
+          and wordbuddy:error_budget:remaining_30d >= 0
+        for: 30m
+        labels:
+          severity: warning
+          team: service
+          category: slo
+          slo: availability-99.999
+        annotations:
+          summary: "{{ $labels.service }} 错误预算低水位 (<25%)"
+          description: "建议进入发布冻结状态, 仅保留修复性变更。"
+
+  - name: wordbuddy-slo-latency-alerts
+    interval: 30s
+    rules:
+      # 延迟 SLO - 快速燃烧: 5m AND 1h > 14.4x
+      - alert: SLOLatencyBurnRateFast
+        expr: |
+          (
+            wordbuddy:latency_budget:burn_rate5m > 14.4
+            and wordbuddy:latency_budget:burn_rate1h > 14.4
+          )
+        for: 2m
+        labels:
+          severity: critical
+          team: service
+          category: slo
+          slo: latency-p99-300ms
+          burn: fast
+        annotations:
+          summary: "{{ $labels.service }} 延迟 SLO 快速燃烧 (page)"
+          description: "p99<300ms 延迟 SLO: 5m+1h 双窗口燃烧率 > 14.4x, 超时请求比例过高。"
+          runbook: "https://runbooks.wordbuddy.cn/slo/latency-burn-fast"
+
+      # 延迟 SLO - 慢速燃烧: 6h AND 1d > 6x
+      - alert: SLOLatencyBurnRateSlow
+        expr: |
+          (
+            wordbuddy:latency_budget:burn_rate6h > 6
+            and wordbuddy:latency_budget:burn_rate1d > 6
+          )
+        for: 15m
+        labels:
+          severity: warning
+          team: service
+          category: slo
+          slo: latency-p99-300ms
+          burn: slow
+        annotations:
+          summary: "{{ $labels.service }} 延迟 SLO 慢速燃烧 (ticket)"
+          description: "p99<300ms 延迟 SLO: 6h+1d 双窗口燃烧率 > 6x。"
+          runbook: "https://runbooks.wordbuddy.cn/slo/latency-burn-slow"
+
+      # p99 实时突破 300ms (即时告警)
+      - alert: SLOLatencyP99ThresholdBreach
+        expr: |
+          (
+            histogram_quantile(0.99,
+              sum by (le, service) (rate(http_server_requests_seconds_bucket[5m]))
+            ) * 1000
+          ) > 300
+        for: 5m
+        labels:
+          severity: warning
+          team: service
+          category: slo
+          slo: latency-p99-300ms
+        annotations:
+          summary: "{{ $labels.service }} p99 延迟突破 300ms SLO"
+          description: "当前 p99 = {{ $value }}ms > 300ms。"

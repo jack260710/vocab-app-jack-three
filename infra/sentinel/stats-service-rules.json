@@ -1,0 +1,114 @@
+{
+  "datasource": "file",
+  "service": "stats-service",
+  "app": "wordbuddy-stats",
+  "clusterMode": false,
+  "note": "Statistics/aggregation. Heavy read on precomputed cubes; writes are batched from Kafka.",
+  "flowRules": [
+    {
+      "resource": "GET:/api/stats/user/{userId}",
+      "limitApp": "default",
+      "grade": 1,
+      "count": 1500,
+      "strategy": 0,
+      "controlBehavior": 0,
+      "clusterMode": false
+    },
+    {
+      "resource": "GET:/api/stats/overview",
+      "limitApp": "default",
+      "grade": 1,
+      "count": 800,
+      "strategy": 0,
+      "controlBehavior": 2,
+      "maxQueueingTimeMs": 1000,
+      "clusterMode": false
+    },
+    {
+      "resource": "GET:/api/stats/trend",
+      "limitApp": "default",
+      "grade": 1,
+      "count": 500,
+      "strategy": 0,
+      "controlBehavior": 1,
+      "warmUpPeriodSec": 20,
+      "clusterMode": false
+    },
+    {
+      "resource": "GET:/api/stats/export",
+      "limitApp": "default",
+      "grade": 1,
+      "count": 50,
+      "strategy": 0,
+      "controlBehavior": 2,
+      "maxQueueingTimeMs": 5000,
+      "clusterMode": false
+    },
+    {
+      "resource": "POST:/api/stats/internal/consume",
+      "limitApp": "default",
+      "grade": 1,
+      "count": 2000,
+      "strategy": 0,
+      "controlBehavior": 2,
+      "maxQueueingTimeMs": 500,
+      "clusterMode": false
+    }
+  ],
+  "degradeRules": [
+    {
+      "resource": "GET:/api/stats/trend",
+      "grade": 0,
+      "count": 300,
+      "slowRatioThreshold": 1.0,
+      "timeWindow": 10,
+      "minRequestAmount": 5,
+      "statIntervalMs": 1000
+    },
+    {
+      "resource": "GET:/api/stats/export",
+      "grade": 0,
+      "count": 500,
+      "slowRatioThreshold": 1.0,
+      "timeWindow": 30,
+      "minRequestAmount": 5,
+      "statIntervalMs": 1000
+    },
+    {
+      "resource": "POST:/api/stats/internal/consume",
+      "grade": 1,
+      "count": 0.5,
+      "timeWindow": 10,
+      "minRequestAmount": 5,
+      "statIntervalMs": 1000
+    }
+  ],
+  "systemRules": [
+    { "highestSystemLoad": 8, "avgRt": 50, "maxThread": 200, "qps": 3000, "highestCpuUsage": 0.8 }
+  ],
+  "authorityRules": [
+    {
+      "resource": "POST:/api/stats/internal/consume",
+      "limitApp": "wordbuddy-gateway,wordbuddy-kafka-consumer",
+      "strategy": 0
+    },
+    {
+      "resource": "GET:/api/stats/internal/raw/{userId}",
+      "limitApp": "wordbuddy-gateway,wordbuddy-learning,wordbuddy-gamify",
+      "strategy": 0
+    }
+  ],
+  "paramFlowRules": [
+    {
+      "resource": "GET:/api/stats/export",
+      "grade": 1,
+      "count": 2,
+      "paramIdx": 0,
+      "paramFlowItemList": [
+        { "object": "0", "classType": "java.lang.String", "count": 2 }
+      ],
+      "durationInSec": 60,
+      "note": "per-IP export: 2/min (heavy job)"
+    }
+  ]
+}

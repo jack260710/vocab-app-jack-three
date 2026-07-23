@@ -1,0 +1,380 @@
+# =============================================================================
+# 词伴 WordBuddy Umbrella Helm Chart Values
+# 12 Spring Boot 微服务 + 1 网关，目标 99.999% 可用性
+# =============================================================================
+#
+# Loop Engineering 高可用覆盖说明：
+#   - 3 副本跨可用区 (topologySpreadConstraints.topology.kubernetes.io/zone) => 99.999%
+#   - PDB minAvailable 保障自愿中断 (节点维护/升级) 期间最少可用副本
+#   - HPA min3 max10 应对突发流量 (10万并发)，CPU70%/MEM80% 触发
+#   - liveness/readiness/startup 探针加速故障发现与流量切换
+#   - NetworkPolicy 实现"等保"网络隔离 (deny-all + 显式放行)
+#   - TLS1.3 全链路加密 (Ingress ssl-protocols TLSv1.3)
+#   - 蓝绿/金丝雀发布基于 Argo Rollouts (AnalysisTemplate 5xx<0.1% / p99<300ms)
+#   - DR 多集群切换 (global.dr 权重)，RTO<=5min
+#   - 应用层幂等 (idempotency-key) 保证最终一致性
+# =============================================================================
+
+global:
+  imageRepo: registry.example.com/wordbuddy
+  imageTag: latest
+  imagePullSecrets:
+    - name: wordbuddy-registry
+  storageClass: standard
+  timezone: Asia/Shanghai
+  tls:
+    enabled: true
+    secretName: wordbuddy-tls
+  nacosAddress: nacos.wordbuddy-system:8848
+  sentinelDashboard: sentinel.wordbuddy-system:8080
+  env: prod
+  # 多集群容灾 (DR)：主集群承载全部流量，灾备集群按权重承接
+  # 切换 DR 时调整 primaryWeight / secondaryWeight 即可在 RTO<=5min 内完成
+  dr:
+    enabled: false
+    primaryWeight: 100
+    secondaryWeight: 0
+    secondaryCluster: wordbuddy-dr
+
+# Ingress 全局入口
+ingress:
+  enabled: true
+  className: nginx
+  annotations:
+    nginx.ingress.kubernetes.io/ssl-protocols: "TLSv1.3"
+    nginx.ingress.kubernetes.io/ssl-ciphers: "TLS_AES_256_GCM_SHA384:TLS_CHACHA20_POLY1305_SHA256"
+    nginx.ingress.kubernetes.io/force-ssl-redirect: "true"
+    # WAF 注解 (按云厂商替换)
+    nginx.ingress.kubernetes.io/modsecurity-snippet: |
+      SecRuleEngine On
+      Include /etc/nginx/owasp-modsecurity-crs/nginx-modsecurity.conf
+    nginx.ingress.kubernetes.io/limit-rps: "1000"
+    nginx.ingress.kubernetes.io/limit-connections: "2000"
+    nginx.ingress.kubernetes.io/proxy-body-size: "10m"
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "60"
+  hosts:
+    - host: api.wordbuddy.cn
+      paths: []   # 由各服务 path 自动填充 /api/{svc}
+    - host: admin.wordbuddy.cn
+      paths: []
+
+# ---------------------------------------------------------------------------
+# 公共默认值 (YAML 锚点复用)，每个服务通过 <<: *defaults 继承并按需覆盖
+# ---------------------------------------------------------------------------
+x-defaults: &defaults
+  enabled: &enabled true
+  replicaCount: &replicaCount 3
+  revisionHistoryLimit: &revisionHistoryLimit 10
+  strategy: &strategy rolling
+  managementPort: &managementPort 8081
+  pullPolicy: &pullPolicy IfNotPresent
+  image:
+    repository: ""
+    tag: ""
+    pullPolicy: *pullPolicy
+  resources: &resources
+    requests:
+      cpu: 250m
+      memory: 512Mi
+    limits:
+      cpu: "1000m"
+      memory: 2Gi
+  jvmOpts: &jvmOpts "-XX:+UseG1GC -XX:MaxRAMPercentage=75.0 -XX:+ExitOnOutOfMemoryError -XX:+AlwaysPreTouch"
+  env: &env
+    - name: TZ
+      value: Asia/Shanghai
+    - name: SPRING_PROFILES_ACTIVE
+      value: prod
+    - name: SPRING_CLOUD_NACOS_DISCOVERY_SERVER_ADDR
+      value: nacos.wordbuddy-system:8848
+    - name: SPRING_CLOUD_SENTINEL_TRANSPORT_DASHBOARD
+      value: sentinel.wordbuddy-system:8080
+  probes: &probes
+    liveness:
+      httpGet:
+        path: /actuator/health/liveness
+        port: management
+      initialDelaySeconds: 60
+      periodSeconds: 10
+      timeoutSeconds: 5
+      failureThreshold: 3
+    readiness:
+      httpGet:
+        path: /actuator/health/readiness
+        port: management
+      initialDelaySeconds: 30
+      periodSeconds: 5
+      timeoutSeconds: 3
+      failureThreshold: 3
+    startup:
+      httpGet:
+        path: /actuator/health
+        port: management
+      periodSeconds: 10
+      timeoutSeconds: 5
+      failureThreshold: 30
+  service: &service
+    type: ClusterIP
+    port: 8080
+    targetPort: 8080
+  autoscaling: &autoscaling
+    enabled: true
+    minReplicas: 3
+    maxReplicas: 10
+    targetCPUUtilization: 70
+    targetMemory: 80
+  pdb: &pdb
+    enabled: true
+    minAvailable: 2
+  topologySpreadConstraints: &topologySpreadConstraints
+    - maxSkew: 1
+      topologyKey: topology.kubernetes.io/zone
+      whenUnsatisfiable: ScheduleAnyway
+      labelSelector:
+        matchLabels:
+          app.kubernetes.io/name: wordbuddy
+    - maxSkew: 1
+      topologyKey: kubernetes.io/hostname
+      whenUnsatisfiable: ScheduleAnyway
+      labelSelector:
+        matchLabels:
+          app.kubernetes.io/name: wordbuddy
+  podAntiAffinity: &podAntiAffinity
+    preferred:
+      - weight: 100
+        podAffinityTerm:
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: wordbuddy
+          topologyKey: topology.kubernetes.io/zone
+  nodeSelector: &nodeSelector
+    wordbuddy.cn/node-pool: app
+  tolerations: &tolerations
+    - key: wordbuddy.cn/app
+      operator: Equal
+      value: "true"
+      effect: NoSchedule
+  configmap: &configmap
+    APPLICATION_YML: |-
+      server:
+        port: 8080
+      management:
+        server:
+          port: 8081
+        endpoints:
+          web:
+            exposure:
+              include: health,info,prometheus,metrics
+  secretsRef: &secretsRef wordbuddy-secrets
+  serviceAccount: &serviceAccount
+    create: true
+    name: ""
+    annotations: {}
+  securityContext: &securityContext
+    runAsNonRoot: true
+    runAsUser: 1000
+    runAsGroup: 1000
+    fsGroup: 1000
+    readOnlyRootFilesystem: true
+    allowPrivilegeEscalation: false
+    capabilities:
+      drop: ["ALL"]
+    seccompProfile:
+      type: RuntimeDefault
+  networkPolicy: &networkPolicy
+    enabled: true
+  sentinel: &sentinel
+    enabled: true
+
+# ---------------------------------------------------------------------------
+# 13 个服务定义：auth/learning/engine/content/gamify/reward/social/admin/
+#               stats/config/notify/monitor/gateway
+# ---------------------------------------------------------------------------
+services:
+
+  auth:
+    <<: *defaults
+    name: auth
+    port: 8080
+    strategy: rolling
+    image:
+      repository: registry.example.com/wordbuddy/auth
+      tag: latest
+      pullPolicy: *pullPolicy
+    resources:
+      requests: { cpu: 250m, memory: 512Mi }
+      limits: { cpu: "1000m", memory: 2Gi }
+    service: { type: ClusterIP, port: 8080, targetPort: 8080 }
+    ingress:
+      enabled: true
+      host: api.wordbuddy.cn
+      path: /api/auth
+    configmap:
+      <<: *configmap
+      SERVICE_ROLE: auth-service
+
+  learning:
+    <<: *defaults
+    name: learning
+    port: 8080
+    strategy: bluegreen
+    image: { repository: registry.example.com/wordbuddy/learning, tag: latest, pullPolicy: *pullPolicy }
+    resources:
+      requests: { cpu: 500m, memory: 1Gi }
+      limits: { cpu: "2000m", memory: 4Gi }
+    service: { type: ClusterIP, port: 8080, targetPort: 8080 }
+    ingress: { enabled: true, host: api.wordbuddy.cn, path: /api/learning }
+    configmap: { <<: *configmap, SERVICE_ROLE: learning-service }
+
+  engine:
+    <<: *defaults
+    name: engine
+    port: 8080
+    strategy: canary
+    image: { repository: registry.example.com/wordbuddy/engine, tag: latest, pullPolicy: *pullPolicy }
+    resources:
+      requests: { cpu: 750m, memory: 1Gi }
+      limits: { cpu: "3000m", memory: 4Gi }
+    service: { type: ClusterIP, port: 8080, targetPort: 8080 }
+    ingress: { enabled: true, host: api.wordbuddy.cn, path: /api/engine }
+    configmap: { <<: *configmap, SERVICE_ROLE: engine-service }
+
+  content:
+    <<: *defaults
+    name: content
+    port: 8080
+    strategy: rolling
+    image: { repository: registry.example.com/wordbuddy/content, tag: latest, pullPolicy: *pullPolicy }
+    resources:
+      requests: { cpu: 500m, memory: 1Gi }
+      limits: { cpu: "2000m", memory: 4Gi }
+    service: { type: ClusterIP, port: 8080, targetPort: 8080 }
+    ingress: { enabled: true, host: api.wordbuddy.cn, path: /api/content }
+    configmap: { <<: *configmap, SERVICE_ROLE: content-service }
+
+  gamify:
+    <<: *defaults
+    name: gamify
+    port: 8080
+    strategy: rolling
+    image: { repository: registry.example.com/wordbuddy/gamify, tag: latest, pullPolicy: *pullPolicy }
+    resources:
+      requests: { cpu: 250m, memory: 512Mi }
+      limits: { cpu: "1000m", memory: 2Gi }
+    service: { type: ClusterIP, port: 8080, targetPort: 8080 }
+    ingress: { enabled: true, host: api.wordbuddy.cn, path: /api/gamify }
+    configmap: { <<: *configmap, SERVICE_ROLE: gamify-service }
+
+  reward:
+    <<: *defaults
+    name: reward
+    port: 8080
+    strategy: rolling
+    image: { repository: registry.example.com/wordbuddy/reward, tag: latest, pullPolicy: *pullPolicy }
+    resources:
+      requests: { cpu: 250m, memory: 512Mi }
+      limits: { cpu: "1000m", memory: 2Gi }
+    service: { type: ClusterIP, port: 8080, targetPort: 8080 }
+    ingress: { enabled: true, host: api.wordbuddy.cn, path: /api/reward }
+    configmap: { <<: *configmap, SERVICE_ROLE: reward-service }
+
+  social:
+    <<: *defaults
+    name: social
+    port: 8080
+    strategy: rolling
+    image: { repository: registry.example.com/wordbuddy/social, tag: latest, pullPolicy: *pullPolicy }
+    resources:
+      requests: { cpu: 500m, memory: 1Gi }
+      limits: { cpu: "2000m", memory: 4Gi }
+    service: { type: ClusterIP, port: 8080, targetPort: 8080 }
+    ingress: { enabled: true, host: api.wordbuddy.cn, path: /api/social }
+    configmap: { <<: *configmap, SERVICE_ROLE: social-service }
+
+  admin:
+    <<: *defaults
+    name: admin
+    port: 8080
+    strategy: rolling
+    image: { repository: registry.example.com/wordbuddy/admin, tag: latest, pullPolicy: *pullPolicy }
+    resources:
+      requests: { cpu: 250m, memory: 512Mi }
+      limits: { cpu: "1000m", memory: 2Gi }
+    service: { type: ClusterIP, port: 8080, targetPort: 8080 }
+    ingress: { enabled: true, host: admin.wordbuddy.cn, path: /api/admin }
+    configmap: { <<: *configmap, SERVICE_ROLE: admin-service }
+
+  stats:
+    <<: *defaults
+    name: stats
+    port: 8080
+    strategy: canary
+    image: { repository: registry.example.com/wordbuddy/stats, tag: latest, pullPolicy: *pullPolicy }
+    resources:
+      requests: { cpu: 500m, memory: 1Gi }
+      limits: { cpu: "2000m", memory: 4Gi }
+    service: { type: ClusterIP, port: 8080, targetPort: 8080 }
+    ingress: { enabled: true, host: api.wordbuddy.cn, path: /api/stats }
+    configmap: { <<: *configmap, SERVICE_ROLE: stats-service }
+
+  config:
+    <<: *defaults
+    name: config
+    port: 8080
+    strategy: rolling
+    image: { repository: registry.example.com/wordbuddy/config, tag: latest, pullPolicy: *pullPolicy }
+    resources:
+      requests: { cpu: 250m, memory: 512Mi }
+      limits: { cpu: "1000m", memory: 2Gi }
+    service: { type: ClusterIP, port: 8080, targetPort: 8080 }
+    ingress: { enabled: false, host: api.wordbuddy.cn, path: /api/config }
+    configmap: { <<: *configmap, SERVICE_ROLE: config-service }
+
+  notify:
+    <<: *defaults
+    name: notify
+    port: 8080
+    strategy: rolling
+    image: { repository: registry.example.com/wordbuddy/notify, tag: latest, pullPolicy: *pullPolicy }
+    resources:
+      requests: { cpu: 250m, memory: 512Mi }
+      limits: { cpu: "1000m", memory: 2Gi }
+    service: { type: ClusterIP, port: 8080, targetPort: 8080 }
+    ingress: { enabled: false, host: api.wordbuddy.cn, path: /api/notify }
+    configmap: { <<: *configmap, SERVICE_ROLE: notify-service }
+
+  monitor:
+    <<: *defaults
+    name: monitor
+    port: 8080
+    strategy: rolling
+    image: { repository: registry.example.com/wordbuddy/monitor, tag: latest, pullPolicy: *pullPolicy }
+    resources:
+      requests: { cpu: 250m, memory: 512Mi }
+      limits: { cpu: "1000m", memory: 2Gi }
+    service: { type: ClusterIP, port: 8080, targetPort: 8080 }
+    ingress: { enabled: false, host: api.wordbuddy.cn, path: /api/monitor }
+    configmap: { <<: *configmap, SERVICE_ROLE: monitor-service }
+
+  gateway:
+    <<: *defaults
+    name: gateway
+    port: 8080
+    replicaCount: 5
+    strategy: canary
+    image: { repository: registry.example.com/wordbuddy/gateway, tag: latest, pullPolicy: *pullPolicy }
+    resources:
+      requests: { cpu: 1000m, memory: 1Gi }
+      limits: { cpu: "4000m", memory: 4Gi }
+    autoscaling:
+      enabled: true
+      minReplicas: 5
+      maxReplicas: 20
+      targetCPUUtilization: 65
+      targetMemory: 75
+    pdb:
+      enabled: true
+      minAvailable: 4
+    service: { type: ClusterIP, port: 8080, targetPort: 8080 }
+    ingress: { enabled: true, host: api.wordbuddy.cn, path: / }
+    configmap: { <<: *configmap, SERVICE_ROLE: gateway }

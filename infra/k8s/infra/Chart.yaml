@@ -1,0 +1,22 @@
+apiVersion: v2
+name: wordbuddy-infra
+description: 词伴 WordBuddy 有状态基础设施 (Patroni/PG, Redis Cluster, Kafka KRaft, MinIO, Elasticsearch) HA 清单
+type: application
+version: 1.0.0
+appVersion: "1.0.0"
+kubeVersion: ">=1.26"
+keywords:
+  - wordbuddy-infra
+  - patroni
+  - redis-cluster
+  - kafka
+  - minio
+  - elasticsearch
+  - ha
+maintainers:
+  - name: WordBuddy SRE Team
+    email: sre@wordbuddy.cn
+annotations:
+  wordbuddy.cn/ha-target: "99.999%"
+  wordbuddy.cn/note: "推荐生产使用官方 Operator (Zalando postgres-operator / bitnami / Strimzi)"
+dependencies: []

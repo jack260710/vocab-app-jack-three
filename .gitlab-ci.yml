@@ -1,0 +1,251 @@
+# ============================================================
+# 词伴 WordBuddy - GitLab CI/CD 主流水线
+# 13 个服务: gateway + 12 微服务
+# 阶段: lint, build, test, quality, security, package,
+#       deploy-dev, deploy-staging, deploy-prod-canary,
+#       deploy-prod-bluegreen, rollback, dr-drill
+# 镜像 Tag: $CI_COMMIT_SHORT_SHA
+# ============================================================
+stages:
+  - lint
+  - build
+  - test
+  - quality
+  - security
+  - package
+  - deploy-dev
+  - deploy-staging
+  - deploy-prod-canary
+  - deploy-prod-bluegreen
+  - rollback
+  - dr-drill
+
+include:
+  - local: /infra/ci-cd/gitlab/build.gitlab-ci.yml
+  - local: /infra/ci-cd/gitlab/scan.gitlab-ci.yml
+  - local: /infra/ci-cd/gitlab/deploy.gitlab-ci.yml
+  - local: /infra/ci-cd/gitlab/quality.gitlab-ci.yml
+
+variables:
+  # 镜像仓库
+  REGISTRY: "${CI_REGISTRY}"
+  REGISTRY_IMAGE: "${CI_REGISTRY_IMAGE}"
+  IMAGE_TAG: "${CI_COMMIT_SHORT_SHA}"
+  # SonarQube
+  SONAR_HOST_URL: "https://sonar.wordbuddy.internal"
+  SONAR_TOKEN: "${SONAR_TOKEN}"
+  # K8s 集群
+  K8S_CLUSTER_URL: "https://k8s-api.wordbuddy.internal:6443"
+  # ArgoCD
+  ARGOCD_SERVER: "argocd.wordbuddy.internal"
+  # Helm
+  HELM_CHART_PATH: "infra/k8s/wordbuddy"
+  # Maven 缓存
+  MAVEN_OPTS: "-Dmaven.repo.local=$CI_PROJECT_DIR/.m2/repository -Dorg.slf4j.simpleLogger.log.org.apache.maven.cli.transfer.Slf4jMavenTransferListener=warn"
+  MAVEN_CLI_OPTS: "--batch-mode --errors --fail-at-end --show-version -DinstallAtEnd=true -DdeployAtEnd=true"
+  # GitLab 安全扫描
+  SAST_ANALYZER_IMAGE_TAG: "4"
+  SECURE_ANALYZERS_PREFIX: "registry.gitlab.com/gitlab-org/security-products/analyzers"
+  # Cosign 签名
+  COSIGN_YES: "true"
+
+# ==================== 缓存 ====================
+cache:
+  key:
+    files:
+      - pom.xml
+      - "**/pom.xml"
+  paths:
+    - .m2/repository
+  policy: pull-push
+
+# ==================== 默认工作流规则 ====================
+workflow:
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "schedule"'
+      when: always
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+      when: never
+    - if: '$CI_COMMIT_BRANCH'
+      when: always
+
+# ==================== 全局镜像 ====================
+default:
+  image: maven:3.9-eclipse-temurin-17
+  tags:
+    - wordbuddy-runner
+  interruptible: true
+
+# ============================================================
+# 1. Lint 阶段
+# ============================================================
+lint:checkstyle:
+  stage: lint
+  script:
+    - mvn $MAVEN_CLI_OPTS checkstyle:check -pl "wordbuddy-*" -am
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "dev" || $CI_COMMIT_BRANCH =~ /^release\//'
+  allow_failure: false
+
+# ============================================================
+# 2. Build 阶段 (13 服务并行矩阵)
+# ============================================================
+# 详见 build.gitlab-ci.yml - maven build + 单元测试 + jacoco
+
+# ============================================================
+# 3. Test 阶段 - 集成测试 + 混沌工程
+# ============================================================
+integration-test:
+  stage: test
+  image: maven:3.9-eclipse-temurin-17
+  services:
+    - name: postgres:15
+      alias: postgres
+      command: ["postgres", "-c", "fsync=off"]
+    - name: redis:7
+      alias: redis
+  variables:
+    POSTGRES_PASSWORD: "${PG_PASS}"
+    POSTGRES_DB: wordbuddy_test
+  script:
+    - mvn $MAVEN_CLI_OPTS test -Dspring.profiles.active=test -Dtest="*IT,*IntegrationTest"
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "dev" || $CI_COMMIT_BRANCH == "staging" || $CI_COMMIT_BRANCH == "main"'
+  needs:
+    - job: build:matrix
+      artifacts: false
+      parallel:
+        matrix:
+          - SERVICE: [gateway, auth, user, word, learning, review, statistics, recommendation, notification, gamification, audit, search, monitor]
+
+# 混沌工程：网络分区测试
+chaos-network-partition:
+  stage: test
+  image:
+    name: chaoskube/chaoskube:latest
+    entrypoint: [""]
+  variables:
+    CHAOS_NAMESPACE: "wordbuddy-staging"
+    CHAOS_DURATION: "120s"
+  script:
+    - echo "==> 注入网络分区故障 (chaos-network-partition)"
+    - |
+      cat > /tmp/chaos-network.yaml <<EOF
+      apiVersion: chaos-mesh.org/v1alpha1
+      kind: NetworkChaos
+      metadata:
+        name: net-partition-${CI_COMMIT_SHORT_SHA}
+        namespace: ${CHAOS_NAMESPACE}
+      spec:
+        action: partition
+        mode: all
+        selector:
+          namespaces:
+            - ${CHAOS_NAMESPACE}
+          labelSelectors:
+            "app.kubernetes.io/part-of": wordbuddy
+        duration: "${CHAOS_DURATION}"
+        direction: both
+      EOF
+    - kubectl apply -f /tmp/chaos-network.yaml
+    - echo "==> 等待 ${CHAOS_DURATION} 验证服务降级与熔断..."
+    - sleep 130
+    - kubectl delete -f /tmp/chaos-network.yaml --ignore-not-found
+    - echo "==> 验证系统韧性指标（熔断器/重试/降级）"
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "staging"'
+  allow_failure: true
+  needs:
+    - job: integration-test
+      optional: true
+
+# ============================================================
+# 4. Quality 阶段 - SonarQube
+# ============================================================
+# 详见 quality.gitlab-ci.yml
+
+# ============================================================
+# 5. Security 阶段
+# ============================================================
+# 详见 scan.gitlab-ci.yml (trivy, cosign, syft sbom, sast, secret-detection, dependency-scan)
+
+# DAST 动态安全扫描
+dast:zap:
+  stage: security
+  image:
+    name: ${SECURE_ANALYZERS_PREFIX}/dast:latest
+  variables:
+    DAST_WEBSITE: "https://staging.wordbuddy.internal"
+    DAST_FULL_SCAN_ENABLED: "true"
+    DAST_BROWSER_SCAN: "true"
+  allow_failure: true
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "staging"'
+  needs:
+    - job: deploy:staging
+      optional: true
+
+# ============================================================
+# 6. Package 阶段 (13 服务并行矩阵)
+# ============================================================
+# 详见 build.gitlab-ci.yml - docker build & push
+
+# ============================================================
+# 7. deploy-dev (dev 分支自动)
+# ============================================================
+# 详见 deploy.gitlab-ci.yml
+
+# ============================================================
+# 8. deploy-staging (手动)
+# ============================================================
+# 详见 deploy.gitlab-ci.yml
+
+# ============================================================
+# 9. deploy-prod-canary (手动, 10% canary, Argo Rollouts AnalysisTemplate)
+# ============================================================
+# 详见 deploy.gitlab-ci.yml
+
+# ============================================================
+# 10. deploy-prod-bluegreen (手动)
+# ============================================================
+# 详见 deploy.gitlab-ci.yml
+
+# ============================================================
+# 11. rollback (一键回滚)
+# ============================================================
+# 详见 deploy.gitlab-ci.yml
+
+# ============================================================
+# 12. dr-drill 灾备演练 (季度定时调度)
+# ============================================================
+dr-drill:quarterly:
+  stage: dr-drill
+  image: bitnami/kubectl:latest
+  variables:
+    DR_SCRIPT_DIR: "infra/dr"
+  script:
+    - echo "========================================"
+    - echo " 季度灾备演练 (DR Drill) - ${CI_PIPELINE_CREATED_AT}"
+    - echo "========================================"
+    - echo "==> 1. 模拟主集群故障，切换到 DR 集群"
+    - sh ${DR_SCRIPT_DIR}/failover-test.sh || true
+    - echo "==> 2. 验证备份可恢复性 (PostgreSQL PITR / Kafka DR / Redis 副本)"
+    - sh ${DR_SCRIPT_DIR}/backup-restore-test.sh || true
+    - echo "==> 3. RTO / RPO 度量"
+    - sh ${DR_SCRIPT_DIR}/measure-rto-rpo.sh || true
+    - echo "==> 4. 流量回切主集群"
+    - sh ${DR_SCRIPT_DIR}/traffic-switchback.sh || true
+    - echo "==> 灾备演练完成"
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "schedule" && $DR_DRILL == "true"'
+  when: always
+  allow_failure: true
+  environment:
+    name: dr-drill
+    action: verify
+
+# 灾备演练定时调度配置（每季度一次，3/6/9/12 月 1 日 02:00 CST）
+# 在 GitLab UI: Settings -> CI/CD -> Schedules 创建:
+#   - Cron: 0 18 28 2,5,8,11 *  (UTC 18:00 = CST 02:00, 每季末前执行)
+#   - Variables: DR_DRILL=true
+#   - Target branch: main

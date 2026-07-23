@@ -1,0 +1,124 @@
+# ============================================================
+# 词伴 WordBuddy - .gitignore
+# ============================================================
+
+# ==================== Java / Maven ====================
+target/
+!.mvn/wrapper/maven-wrapper.jar
+!**/src/main/**/target/
+!**/src/test/**/target/
+*.class
+*.jar
+*.war
+*.ear
+*.nar
+hs_err_pid*
+replay_pid*
+.mvn/
+.m2/
+.mvn/wrapper/MavenWrapperDownloader.java
+
+# Maven 构建产物
+dependency-reduced-pom.xml
+release.properties
+pom.xml.tag
+pom.xml.releaseBackup
+pom.xml.versionsBackup
+pom.xml.next
+
+# ==================== Node / 前端 ====================
+node_modules/
+dist/
+dist-ssr/
+.npm/
+.pnpm-store/
+.yarn/
+*.local
+.cache/
+.parcel-cache/
+coverage/
+.nyc_output/
+
+# ==================== IDE ====================
+.idea/
+*.iml
+*.ipr
+*.iws
+.vscode/
+*.swp
+*.swo
+*~
+.project
+.classpath
+.settings/
+.factorypath
+.springBeans
+.sts4-cache/
+
+# ==================== 环境变量 / 密钥 ====================
+.env
+.env.*
+!.env.example
+*.env
+infra/docker/.env
+**/application-local.yml
+**/application-local.yaml
+**/application-secret.yml
+**/application-secret.yaml
+secrets/
+*.key
+*.pem
+*.p12
+*.jks
+*.keystore
+*.truststore
+*.pfx
+
+# ==================== Kubernetes 本地 ====================
+values-local.yaml
+values-local.yml
+**/values-local.yaml
+**/values-local.yml
+sealed-secrets/
+**/secrets.local.yaml
+kubeconfig
+kubeconfig.*
+.kube/
+
+# ==================== 操作系统 ====================
+.DS_Store
+Thumbs.db
+desktop.ini
+ehthumbs.db
+$RECYCLE.BIN/
+
+# ==================== 日志 / 临时文件 ====================
+logs/
+*.log
+*.log.*
+tmp/
+temp/
+*.tmp
+*.bak
+*.cache
+
+# ==================== 构建报告 / 覆盖率 ====================
+**/target/site/jacoco/
+**/target/surefire-reports/
+**/target/checkstyle-result.xml
+**/target/spotbugsXml.xml
+**/target/spotbugs.xml
+*.exec
+.nyc_output/
+
+# ==================== 安全扫描产物 ====================
+trivy-*.json
+semgrep-report.json
+gl-sast-report.json
+gl-secret-detection-report.json
+gl-dependency-scanning-report.json
+sbom-*.json
+.trivycache/
+
+# ==================== Docker ====================
+.docker/

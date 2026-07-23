@@ -1,0 +1,39 @@
+# ============================================================
+# 词伴 WordBuddy - App-of-Apps 根应用
+# 指向 wordbuddy 项目，自动同步所有 13 个子服务应用
+# ============================================================
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: wordbuddy-root
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: wordbuddy
+  source:
+    repoURL: git@gitlab.wordbuddy.internal:wordbuddy/wordbuddy-platform.git
+    targetRevision: main
+    path: infra/ci-cd/argocd/apps
+    directory:
+      recurse: true
+      include: "wordbuddy-*.yaml"
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: argocd
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+      allowEmpty: false
+    syncOptions:
+      - CreateNamespace=true
+      - PrunePropagationPolicy=foreground
+      - PruneLast=true
+      - ApplyOutOfSyncOnly=true
+    retry:
+      limit: 5
+      backoff:
+        duration: 10s
+        factor: 2
+        maxDuration: 5m

@@ -1,0 +1,117 @@
+# ============================================================
+# 词伴 WordBuddy - Argo Rollouts 金丝雀发布模板
+# 渐进式流量调度: 10% -> 25% -> 50% -> 100%
+# 每阶段 AnalysisTemplate 门控: 5xx<0.1%, p99<300ms
+# Helm chart rollout template 引用本策略
+# ============================================================
+apiVersion: argoproj.io/v1alpha1
+kind: Rollout
+metadata:
+  name: wordbuddy-canary-template
+  namespace: wordbuddy-prod
+  annotations:
+    wordbuddy.io/strategy: canary
+    wordbuddy.io/canary-max: "100"
+spec:
+  replicas: 10
+  revisionHistoryLimit: 10
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: "{{ .Values.service.name }}"
+      app.kubernetes.io/part-of: wordbuddy
+  strategy:
+    canary:
+      # 金丝雀 Service
+      canaryService: "{{ .Values.service.name }}-canary"
+      # 稳定 Service
+      stableService: "{{ .Values.service.name }}-stable"
+      # 流量路由（Istio）
+      trafficRouting:
+        istio:
+          virtualService:
+            name: "{{ .Values.service.name }}-vs"
+            routes:
+              - primary
+      maxSurge: "25%"
+      maxUnavailable: 0
+      steps:
+        # 步骤 1: 10% 流量，分析门控
+        - setWeight: 10
+        - pause: { duration: 2m }
+        - analysis:
+            templates:
+              - templateName: wordbuddy-success-rate
+            args:
+              - name: service-name
+                value: "{{ .Values.service.name }}-canary"
+        # 步骤 2: 25% 流量
+        - setWeight: 25
+        - pause: { duration: 2m }
+        - analysis:
+            templates:
+              - templateName: wordbuddy-success-rate
+            args:
+              - name: service-name
+                value: "{{ .Values.service.name }}-canary"
+        # 步骤 3: 50% 流量
+        - setWeight: 50
+        - pause: { duration: 3m }
+        - analysis:
+            templates:
+              - templateName: wordbuddy-success-rate
+            args:
+              - name: service-name
+                value: "{{ .Values.service.name }}-canary"
+        # 步骤 4: 75% 流量
+        - setWeight: 75
+        - pause: { duration: 3m }
+        - analysis:
+            templates:
+              - templateName: wordbuddy-success-rate
+            args:
+              - name: service-name
+                value: "{{ .Values.service.name }}"
+        # 步骤 5: 人工确认全量发布
+        - setWeight: 100
+        - pause: {}
+      # 金丝雀失败回滚策略
+      abortScaleDownDelaySeconds: 30
+      # 进度Deadline
+      progressDeadlineSeconds: 600
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: "{{ .Values.service.name }}"
+        app.kubernetes.io/part-of: wordbuddy
+        app.kubernetes.io/managed-by: argo-rollouts
+    spec:
+      containers:
+        - name: app
+          image: "{{ .Values.global.image.registry }}/{{ .Values.service.name }}:{{ .Values.global.image.tag }}"
+          ports:
+            - name: http
+              containerPort: 8080
+          env:
+            - name: SPRING_PROFILES_ACTIVE
+              value: "{{ .Values.global.env }}"
+            - name: JAVA_OPTS
+              value: "-Xms512m -Xmx1g -XX:+UseG1GC"
+          readinessProbe:
+            httpGet:
+              path: /actuator/health/readiness
+              port: http
+            initialDelaySeconds: 30
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /actuator/health/liveness
+              port: http
+            initialDelaySeconds: 60
+            periodSeconds: 15
+          resources:
+            requests:
+              cpu: 250m
+              memory: 512Mi
+            limits:
+              cpu: 1000m
+              memory: 1Gi

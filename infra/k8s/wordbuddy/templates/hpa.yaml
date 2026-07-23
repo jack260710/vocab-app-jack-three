@@ -1,0 +1,55 @@
+{{/*
+HorizontalPodAutoscaler per service (when autoscaling.enabled).
+min3 max10, CPU 70%, MEM 80% (gateway overrides via values).
+*/}}
+{{- $root := . -}}
+{{- range $name, $svc := .Values.services }}
+{{- if and $svc.enabled $svc.autoscaling.enabled }}
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: {{ include "wordbuddy.serviceFullname" (dict "root" $root "svc" $svc) }}
+  labels:
+    {{- include "wordbuddy.labels" $root | nindent 4 }}
+    app.kubernetes.io/component: {{ $svc.name | quote }}
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: {{ if or (eq $svc.strategy "bluegreen") (eq $svc.strategy "canary") }}Rollout{{ else }}Deployment{{ end }}
+    name: {{ include "wordbuddy.serviceFullname" (dict "root" $root "svc" $svc) }}
+  minReplicas: {{ $svc.autoscaling.minReplicas }}
+  maxReplicas: {{ $svc.autoscaling.maxReplicas }}
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: {{ $svc.autoscaling.targetCPUUtilization }}
+    - type: Resource
+      resource:
+        name: memory
+        target:
+          type: Utilization
+          averageUtilization: {{ $svc.autoscaling.targetMemory }}
+  behavior:
+    scaleUp:
+      stabilizationWindowSeconds: 0
+      policies:
+        - type: Percent
+          value: 100
+          periodSeconds: 30
+        - type: Pods
+          value: 4
+          periodSeconds: 30
+      selectPolicy: Max
+    scaleDown:
+      stabilizationWindowSeconds: 300
+      policies:
+        - type: Percent
+          value: 50
+          periodSeconds: 60
+      selectPolicy: Min
+{{- end }}
+{{- end }}

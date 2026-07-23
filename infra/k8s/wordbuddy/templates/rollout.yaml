@@ -1,0 +1,187 @@
+{{/*
+Argo Rollouts — emitted ONLY for services whose strategy is
+bluegreen or canary. Rolling services use Deployment (deployment.yaml).
+
+- bluegreen: activeService + previewService, autoPromotionEnabled false
+- canary: steps setWeight 10/30/50 + pause + analysis referencing
+          AnalysisTemplate (5xx<0.1%, latency p99<300ms)
+*/}}
+{{- $root := . -}}
+{{- range $name, $svc := .Values.services }}
+{{- if and $svc.enabled (or (eq $svc.strategy "bluegreen") (eq $svc.strategy "canary")) }}
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Rollout
+metadata:
+  name: {{ include "wordbuddy.serviceFullname" (dict "root" $root "svc" $svc) }}
+  labels:
+    {{- include "wordbuddy.labels" $root | nindent 4 }}
+    app.kubernetes.io/component: {{ $svc.name | quote }}
+    wordbuddy.cn/strategy: {{ $svc.strategy | quote }}
+spec:
+  replicas: {{ $svc.replicaCount }}
+  revisionHistoryLimit: {{ $svc.revisionHistoryLimit }}
+  selector:
+    matchLabels:
+      {{- include "wordbuddy.serviceSelectorLabels" (dict "root" $root "svc" $svc) | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "wordbuddy.serviceSelectorLabels" (dict "root" $root "svc" $svc) | nindent 8 }}
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: {{ ($svc.managementPort | default 8081) | quote }}
+        prometheus.io/path: "/actuator/prometheus"
+        checksum/config: {{ toYaml $svc.configmap | sha256sum }}
+    spec:
+      serviceAccountName: {{ include "wordbuddy.serviceAccountName" (dict "root" $root "svc" $svc) }}
+      automountServiceAccountToken: false
+      {{- with $root.Values.global.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      terminationGracePeriodSeconds: 60
+      {{- with $svc.topologySpreadConstraints }}
+      topologySpreadConstraints:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $svc.podAntiAffinity.preferred }}
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            {{- toYaml . | nindent 12 }}
+      {{- end }}
+      {{- with $svc.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $svc.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: {{ $svc.securityContext.runAsNonRoot }}
+        runAsUser: {{ $svc.securityContext.runAsUser }}
+        runAsGroup: {{ $svc.securityContext.runAsGroup }}
+        fsGroup: {{ $svc.securityContext.fsGroup }}
+        seccompProfile:
+          {{- toYaml $svc.securityContext.seccompProfile | nindent 10 }}
+      initContainers:
+        - name: tz-setup
+          image: busybox:1.36
+          command: ["/bin/sh", "-c", "cp /usr/share/zoneinfo/Asia/Shanghai /etc/localtime"]
+          securityContext:
+            {{- toYaml $svc.securityContext | nindent 12 }}
+          volumeMounts:
+            - name: tz
+              mountPath: /etc/localtime
+      containers:
+        - name: {{ $svc.name }}
+          image: {{ include "wordbuddy.image" (dict "root" $root "svc" $svc) }}
+          imagePullPolicy: {{ $svc.image.pullPolicy }}
+          ports:
+            - name: http
+              containerPort: {{ $svc.port }}
+              protocol: TCP
+            - name: management
+              containerPort: {{ $svc.managementPort | default 8081 }}
+              protocol: TCP
+          env:
+            {{- with $svc.env }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+            - name: JVM_OPTS
+              value: {{ $svc.jvmOpts | quote }}
+          envFrom:
+            - configMapRef:
+                name: {{ include "wordbuddy.serviceFullname" (dict "root" $root "svc" $svc) }}
+            {{- if $svc.secretsRef }}
+            - secretRef:
+                name: {{ $svc.secretsRef }}
+            {{- end }}
+          {{- with $svc.probes }}
+          livenessProbe:
+            {{- toYaml .liveness | nindent 12 }}
+          readinessProbe:
+            {{- toYaml .readiness | nindent 12 }}
+          startupProbe:
+            {{- toYaml .startup | nindent 12 }}
+          {{- end }}
+          lifecycle:
+            preStop:
+              exec:
+                command: ["/bin/sh", "-c", "sleep 10"]
+          resources:
+            {{- toYaml $svc.resources | nindent 12 }}
+          securityContext:
+            runAsNonRoot: {{ $svc.securityContext.runAsNonRoot }}
+            runAsUser: {{ $svc.securityContext.runAsUser }}
+            readOnlyRootFilesystem: {{ $svc.securityContext.readOnlyRootFilesystem }}
+            allowPrivilegeEscalation: {{ $svc.securityContext.allowPrivilegeEscalation }}
+            capabilities:
+              drop:
+                {{- range $svc.securityContext.capabilities.drop }}
+                - {{ . | quote }}
+                {{- end }}
+            seccompProfile:
+              {{- toYaml $svc.securityContext.seccompProfile | nindent 14 }}
+          volumeMounts:
+            - name: tz
+              mountPath: /etc/localtime
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+            - name: tmp
+              mountPath: /app/tmp
+      volumes:
+        - name: tz
+          hostPath:
+            path: /usr/share/zoneinfo/Asia/Shanghai
+            type: File
+        - name: tmp
+          emptyDir: {}
+  strategy:
+    {{- if eq $svc.strategy "bluegreen" }}
+    blueGreen:
+      activeService: {{ include "wordbuddy.serviceFullname" (dict "root" $root "svc" $svc) }}
+      previewService: {{ include "wordbuddy.serviceFullname" (dict "root" $root "svc" $svc) }}-preview
+      autoPromotionEnabled: false
+      autoPromotionSeconds: 120
+      scaleDownDelaySeconds: 60
+      prePromotionAnalysis:
+        templates:
+          - templateName: wordbuddy-success-rate
+      {{- end }}
+    {{- if eq $svc.strategy "canary" }}
+    canary:
+      canaryService: {{ include "wordbuddy.serviceFullname" (dict "root" $root "svc" $svc) }}-canary
+      stableService: {{ include "wordbuddy.serviceFullname" (dict "root" $root "svc" $svc) }}
+      maxSurge: 1
+      maxUnavailable: 0
+      steps:
+        - setWeight: 10
+        - pause: { duration: 2m }
+        - analysis:
+            templates:
+              - templateName: wordbuddy-success-rate
+              - templateName: wordbuddy-latency
+        - setWeight: 30
+        - pause: { duration: 3m }
+        - analysis:
+            templates:
+              - templateName: wordbuddy-success-rate
+              - templateName: wordbuddy-latency
+        - setWeight: 50
+        - pause: { duration: 5m }
+        - analysis:
+            templates:
+              - templateName: wordbuddy-success-rate
+              - templateName: wordbuddy-latency
+      analysis:
+        templates:
+          - templateName: wordbuddy-success-rate
+          - templateName: wordbuddy-latency
+        startingStep: 0
+    {{- end }}
+{{- end }}
+{{- end }}

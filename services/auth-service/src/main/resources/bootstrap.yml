@@ -1,0 +1,40 @@
+# ============================================================
+# auth-service - bootstrap.yml
+# 本地降级（LOCAL FALLBACK）语义说明：
+# 1) spring.config.import 使用 optional: 前缀，Nacos 配置缺失/不可达时不阻断启动；
+#    叠加 optional:file:./config/auth-service-local.yml 作为本地兜底配置。
+# 2) spring.cloud.nacos.config.fail-fast=false，Nacos 配置中心连不上不快速失败。
+# 3) spring.cloud.nacos.config.override-none=false：保留远程快照，Nacos 宕机时
+#    以最后一次成功拉取的配置启动（本地 snapshot 由 Nacos client 自动维护）。
+# 4) discovery 侧 fail-fast=false，注册失败不阻断本地启动。
+# ============================================================
+spring:
+  application:
+    name: auth-service
+  profiles:
+    active: ${SPRING_PROFILES_ACTIVE:prod}
+  cloud:
+    nacos:
+      server-addr: ${NACOS_SERVER_ADDR:nacos:8848}
+      discovery:
+        namespace: ${NACOS_NAMESPACE:prod}
+        group: ${NACOS_GROUP:WORDBUDDY_GROUP}
+        fail-fast: false
+      config:
+        namespace: ${NACOS_NAMESPACE:prod}
+        group: ${NACOS_GROUP:WORDBUDDY_GROUP}
+        file-extension: yaml
+        fail-fast: false
+        override-none: false
+        shared-configs:
+          - data-id: wordbuddy-common.yaml
+            group: ${NACOS_GROUP:WORDBUDDY_GROUP}
+            refresh: true
+          - data-id: auth-service.yaml
+            group: ${NACOS_GROUP:WORDBUDDY_GROUP}
+            refresh: true
+  config:
+    import:
+      - "optional:nacos:auth-service.yaml"
+      - "optional:nacos:wordbuddy-common.yaml"
+      - "optional:file:./config/auth-service-local.yml"

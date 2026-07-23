@@ -1,0 +1,73 @@
+# 词伴 WordBuddy - SLO 定义
+# 基于 Google SRE 工程实践, 用 Prometheus Recording/Alerting Rule 体现
+# ============================================================
+# SLO 1: 可用性 Availability = 99.999%
+#   - 年度错误预算: 365 * 24 * 60 * (1 - 0.99999) = 5.26 分钟/年
+#   - 错误率上限: 1 - 0.99999 = 0.001% = 0.00001
+#   - 5 分钟级错误率上限 (5m): 0.00001 * (5*60) / (5*60) = 0.00001
+#   - 多窗口多燃烧率 (multi-window multi-burn-rate):
+#       * 快窗口 (5m, 1h): burn = 14.4x  -> 1h 内耗尽 5% 年度预算
+#       * 慢窗口 (6h, 1d): burn = 6x     -> 1d 内耗尽 2% 年度预算
+#   - 触发条件: (5m 燃烧率 > 14.4) AND (1h 燃烧率 > 14.4) -> page
+#                (6h 燃烧率 > 6)   AND (1d 燃烧率 > 6)   -> ticket
+#
+# SLO 2: 延迟 Latency p99 < 300ms
+#   - 99% 的请求必须在 300ms 内完成
+#   - 错误预算: 1% 的请求可超过 300ms
+#   - burn rate 同可用性模型
+#
+# SLO 3: 业务正确性 (派生) - 单词复习任务完成率 > 99.9% (示例)
+# ============================================================
+
+slo:
+  availability:
+    name: "API 可用性"
+    target: 0.99999
+    description: "99.999% 的请求成功 (非 5xx)"
+    error_budget:
+      annual_minutes: 5.26
+      annual_seconds: 315.36
+      monthly_minutes: 0.438
+      formula: "365*24*60*(1-target) = 5.256 分钟/年"
+    slo_window: 30d
+    measurement: "successful_requests / total_requests"
+    alerting:
+      fast_window: 5m
+      fast_long_window: 1h
+      slow_window: 6h
+      slow_long_window: 1d
+      fast_burn_rate: 14.4
+      slow_burn_rate: 6.0
+      page_threshold: "fast_burn AND fast_long_burn > 14.4"
+      ticket_threshold: "slow_burn AND slow_long_burn > 6.0"
+
+  latency:
+    name: "请求延迟 p99"
+    target: 0.99
+    threshold_ms: 300
+    description: "99% 的请求延迟 < 300ms"
+    error_budget:
+      annual_minutes: 5.26
+      formula: "1% 的请求允许超过 300ms"
+    slo_window: 30d
+    measurement: "requests_latency_under_300ms / total_requests"
+    alerting:
+      fast_window: 5m
+      fast_long_window: 1h
+      slow_window: 6h
+      slow_long_window: 1d
+      fast_burn_rate: 14.4
+      slow_burn_rate: 6.0
+
+  correctness:
+    name: "业务正确性 (单词复习任务)"
+    target: 0.999
+    description: "复习任务成功执行率 > 99.9%"
+    error_budget:
+      annual_minutes: 525.6
+    slo_window: 30d
+
+# 错误预算计算说明 (运行时由 Prometheus rule 记录)
+# error_budget_remaining = 1 - (error_rate_observed / error_rate_allowed)
+# - 当 remaining < 0 时, SLO 已被违反, 应冻结发布
+# - 当 remaining < 25% 时, 进入"发布冻结"状态 ( freeze_deployments )

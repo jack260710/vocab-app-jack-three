@@ -1,0 +1,6 @@
+node_modules/
+ios/build/
+android/build/
+*.jks
+.env
+.DS_Store

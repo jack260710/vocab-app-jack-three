@@ -1,0 +1,117 @@
+# ============================================================
+# 词伴 WordBuddy - Build & Package 流水线片段
+# 13 服务并行矩阵: gateway + 12 微服务
+# Maven 缓存 + Jacoco 覆盖率 + Docker 镜像构建推送
+# 镜像 Tag: $CI_COMMIT_SHORT_SHA
+# ============================================================
+
+# 13 个服务列表（matrix 变量 SERVICE）
+# gateway, auth, user, word, learning, review, statistics,
+# recommendation, notification, gamification, audit, search, monitor
+
+# ============================================================
+# Build 阶段: Maven 编译 + 单元测试 + Jacoco
+# ============================================================
+build:matrix:
+  stage: build
+  image: maven:3.9-eclipse-temurin-17
+  parallel:
+    matrix:
+      - SERVICE:
+          - gateway
+          - auth
+          - user
+          - word
+          - learning
+          - review
+          - statistics
+          - recommendation
+          - notification
+          - gamification
+          - audit
+          - search
+          - monitor
+  variables:
+    MODULE: "wordbuddy-$SERVICE"
+  script:
+    - echo "==> 构建 ${MODULE} (tag=${IMAGE_TAG})"
+    - mvn $MAVEN_CLI_OPTS -pl ${MODULE} -am clean package
+    - echo "==> Jacoco 覆盖率报告生成"
+    - mvn $MAVEN_CLI_OPTS -pl ${MODULE} jacoco:report -DskipTests
+    - echo "==> 收集产物"
+  artifacts:
+    name: "${MODULE}-${IMAGE_TAG}"
+    paths:
+      - "${MODULE}/target/*.jar"
+      - "${MODULE}/target/site/jacoco/**"
+      - "${MODULE}/target/surefire-reports/**"
+    reports:
+      junit:
+        - "${MODULE}/target/surefire-reports/TEST-*.xml"
+    expire_in: 7 days
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "dev"'
+    - if: '$CI_COMMIT_BRANCH =~ /^release\//'
+    - if: '$CI_COMMIT_BRANCH == "staging"'
+    - if: '$CI_COMMIT_BRANCH == "main"'
+  cache:
+    key:
+      files:
+        - pom.xml
+      prefix: "maven-${CI_COMMIT_REF_SLUG}"
+    paths:
+      - .m2/repository
+    policy: pull-push
+
+# ============================================================
+# Package 阶段: Docker 镜像构建 + 推送 + 签名
+# ============================================================
+package:matrix:
+  stage: package
+  image:
+    name: gcr.io/kaniko-project/executor:v1.23.2-debug
+    entrypoint: [""]
+  parallel:
+    matrix:
+      - SERVICE:
+          - gateway
+          - auth
+          - user
+          - word
+          - learning
+          - review
+          - statistics
+          - recommendation
+          - notification
+          - gamification
+          - audit
+          - search
+          - monitor
+  variables:
+    MODULE: "wordbuddy-$SERVICE"
+    IMAGE: "${REGISTRY_IMAGE}/${MODULE}:${IMAGE_TAG}"
+  script:
+    - echo "==> Kaniko 构建 ${IMAGE}"
+    - |
+      /kaniko/executor \
+        --context "${CI_PROJECT_DIR}" \
+        --dockerfile "${CI_PROJECT_DIR}/${MODULE}/Dockerfile" \
+        --destination "${IMAGE}" \
+        --destination "${REGISTRY_IMAGE}/${MODULE}:latest" \
+        --cache=true \
+        --cache-repo "${REGISTRY_IMAGE}/${MODULE}-cache" \
+        --build-arg "IMAGE_TAG=${IMAGE_TAG}" \
+        --snapshot-mode=redo \
+        --use-new-run
+    - echo "==> 镜像推送完成: ${IMAGE}"
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "dev"'
+    - if: '$CI_COMMIT_BRANCH =~ /^release\//'
+    - if: '$CI_COMMIT_BRANCH == "staging"'
+    - if: '$CI_COMMIT_BRANCH == "main"'
+  needs:
+    - job: build:matrix
+      artifacts: true
+      parallel:
+        matrix:
+          - SERVICE: [gateway, auth, user, word, learning, review, statistics, recommendation, notification, gamification, audit, search, monitor]

@@ -1,0 +1,63 @@
+# 词伴 WordBuddy - Blackbox Exporter 配置
+# 模块: http_2xx / http_post_2xx / icmp / tls_connect (TLS1.3 校验)
+modules:
+  http_2xx:
+    prober: http
+    timeout: 10s
+    http:
+      preferred_ip_protocol: ip4
+      ip_protocol_fallback: true
+      valid_http_versions: ["HTTP/1.1", "HTTP/2.0"]
+      valid_status_codes: [200, 201, 204, 301, 302]
+      follow_redirects: true
+      method: GET
+      headers:
+        User-Agent: "wordbuddy-blackbox-prober/1.0"
+      # 健康检查不要求鉴权, 但带 X-Health-Check 标识
+      # headers:
+      #   X-Health-Check: "blackbox"
+      tls_config:
+        insecure_skip_verify: false
+      # 失败时返回完整 body 便于排障
+      body_size_limit: 1MB
+      compression: true
+
+  http_post_2xx:
+    prober: http
+    timeout: 10s
+    http:
+      method: POST
+      preferred_ip_protocol: ip4
+      valid_status_codes: [200, 201, 202, 204]
+      headers:
+        Content-Type: application/json
+        User-Agent: "wordbuddy-blackbox-prober/1.0"
+      body: '{"probe":"blackbox","ts":"PLACEHOLDER"}'
+      follow_redirects: false
+
+  icmp:
+    prober: icmp
+    timeout: 5s
+    icmp:
+      preferred_ip_protocol: ip4
+      ip_protocol_fallback: false
+      # 跨 AZ 探测允许多跳
+      ttl: 64
+      dont_fragment: true
+
+  # TLS 1.3 校验: 仅允许 TLS1.3, 校验证书链与有效期
+  tls_connect:
+    prober: tcp
+    timeout: 10s
+    tcp:
+      preferred_ip_protocol: ip4
+      ip_protocol_fallback: true
+      tls: true
+      tls_config:
+        insecure_skip_verify: false
+        min_version: TLS13
+        max_version: TLS13
+        # 强制校验证书链 (CA 由容器挂载)
+        ca_file: /etc/blackbox/certs/ca-bundle.crt
+        # SAN 必须匹配目标
+        server_name: ""

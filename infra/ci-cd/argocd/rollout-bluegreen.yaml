@@ -1,0 +1,86 @@
+# ============================================================
+# 词伴 WordBuddy - Argo Rollouts 蓝绿发布模板
+# 零停机发布 + 快速回滚 (RTO <= 5min)
+# Helm chart rollout template 引用本策略
+# ============================================================
+apiVersion: argoproj.io/v1alpha1
+kind: Rollout
+metadata:
+  name: wordbuddy-bluegreen-template
+  namespace: wordbuddy-prod
+  annotations:
+    wordbuddy.io/strategy: bluegreen
+    wordbuddy.io/rto-target: "5m"
+spec:
+  replicas: 3
+  revisionHistoryLimit: 5
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: "{{ .Values.service.name }}"
+      app.kubernetes.io/part-of: wordbuddy
+  strategy:
+    blueGreen:
+      # 活跃副本数
+      activeService: "{{ .Values.service.name }}"
+      # 预览 Service
+      previewService: "{{ .Values.service.name }}-preview"
+      # 自动晋升关闭 - 需人工 promote（等保变更管理要求）
+      autoPromotionEnabled: false
+      # 预览就绪后等待时长
+      autoPromotionSeconds: 30
+      # 旧版本保留副本数（用于快速回滚）
+      scaleDownDelaySeconds: 600
+      # 旧版本缩容延迟
+      scaleDownDelayRevisionLimit: 2
+      # 预览就绪检查
+      prePromotionAnalysis:
+        templates:
+          - templateName: wordbuddy-success-rate
+        args:
+          - name: service-name
+            value: "{{ .Values.service.name }}-preview"
+      # 回滚后分析
+      postPromotionAnalysis:
+        templates:
+          - templateName: wordbuddy-success-rate
+        args:
+          - name: service-name
+            value: "{{ .Values.service.name }}"
+        startingStep: 1
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: "{{ .Values.service.name }}"
+        app.kubernetes.io/part-of: wordbuddy
+        app.kubernetes.io/managed-by: argo-rollouts
+    spec:
+      containers:
+        - name: app
+          image: "{{ .Values.global.image.registry }}/{{ .Values.service.name }}:{{ .Values.global.image.tag }}"
+          ports:
+            - name: http
+              containerPort: 8080
+          env:
+            - name: SPRING_PROFILES_ACTIVE
+              value: "{{ .Values.global.env }}"
+            - name: JAVA_OPTS
+              value: "-Xms512m -Xmx1g -XX:+UseG1GC"
+          readinessProbe:
+            httpGet:
+              path: /actuator/health/readiness
+              port: http
+            initialDelaySeconds: 30
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /actuator/health/liveness
+              port: http
+            initialDelaySeconds: 60
+            periodSeconds: 15
+          resources:
+            requests:
+              cpu: 250m
+              memory: 512Mi
+            limits:
+              cpu: 1000m
+              memory: 1Gi

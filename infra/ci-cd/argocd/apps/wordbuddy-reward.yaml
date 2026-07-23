@@ -1,0 +1,59 @@
+# ============================================================
+# 词伴 WordBuddy - Reward 积分奖励服务应用
+# 发布策略: bluegreen (积分/徽章/词宝IP/权限解锁涉及权益一致性，零停机)
+# 幂等: 积分变动经 idempotency-key + Kafka at-least-once 幂等消费
+# ============================================================
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: wordbuddy-reward
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+  annotations:
+    wordbuddy.io/service: reward
+    wordbuddy.io/rollout-strategy: bluegreen
+spec:
+  project: wordbuddy
+  source:
+    repoURL: git@gitlab.wordbuddy.internal:wordbuddy/wordbuddy-platform.git
+    targetRevision: main
+    path: infra/k8s/wordbuddy
+    helm:
+      valueFiles:
+        - values.yaml
+      parameters:
+        - name: global.imageTag
+          value: latest
+        - name: services.reward.strategy
+          value: bluegreen
+  destination:
+    server: https://k8s-api.wordbuddy.internal:6443
+    namespace: wordbuddy-prod
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+      allowEmpty: false
+    managedNamespaceMetadata:
+      labels:
+        app.kubernetes.io/part-of: wordbuddy
+        security.wordbuddy.io/compliance: dengbao-4.0
+    syncOptions:
+      - CreateNamespace=true
+      - PrunePropagationPolicy=foreground
+      - PruneLast=true
+      - RespectIgnoreDifferences=true
+      - ApplyOutOfSyncOnly=true
+      - ServerSideApply=true
+    retry:
+      limit: 5
+      backoff:
+        duration: 10s
+        factor: 2
+        maxDuration: 5m
+  ignoreDifferences:
+    - group: argoproj.io
+      kind: Rollout
+      jsonPointers:
+        - /status

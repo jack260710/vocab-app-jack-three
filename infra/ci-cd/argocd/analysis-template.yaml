@@ -1,0 +1,85 @@
+# ============================================================
+# 词伴 WordBuddy - Argo Rollouts AnalysisTemplate
+# 金丝雀发布质量门: 5xx < 0.1%, p99 < 300ms
+# 数据源: Prometheus
+# ============================================================
+apiVersion: argoproj.io/v1alpha1
+kind: AnalysisTemplate
+metadata:
+  name: wordbuddy-success-rate
+  namespace: wordbuddy-prod
+spec:
+  args:
+    - name: service-name
+    - name: baseline
+      value: "stable"
+  metrics:
+    # 指标 1: HTTP 5xx 错误率 < 0.1%
+    - name: error-rate
+      interval: 30s
+      count: 10
+      successCondition: result[0] < 0.001
+      failureLimit: 2
+      inconclusiveLimit: 2
+      consecutiveErrorLimit: 3
+      provider:
+        prometheus:
+          address: http://prometheus-server.wordbuddy-monitoring:9090
+          query: |
+            sum(rate(http_server_requests_seconds_count{app="{{args.service-name}}",status=~"5.."}[2m]))
+            /
+            sum(rate(http_server_requests_seconds_count{app="{{args.service-name}}"}[2m]))
+
+    # 指标 2: P99 延迟 < 300ms
+    - name: p99-latency
+      interval: 30s
+      count: 10
+      successCondition: result[0] < 300
+      failureLimit: 2
+      inconclusiveLimit: 2
+      consecutiveErrorLimit: 3
+      provider:
+        prometheus:
+          address: http://prometheus-server.wordbuddy-monitoring:9090
+          query: |
+            histogram_quantile(0.99,
+              sum(rate(http_server_requests_seconds_bucket{app="{{args.service-name}}"}[2m])) by (le)
+            ) * 1000
+
+    # 指标 3: 容器 CPU 使用率 < 80%
+    - name: cpu-usage
+      interval: 30s
+      count: 10
+      successCondition: result[0] < 0.8
+      failureLimit: 3
+      provider:
+        prometheus:
+          address: http://prometheus-server.wordbuddy-monitoring:9090
+          query: |
+            sum(rate(container_cpu_usage_seconds_total{pod=~"{{args.service-name}}-.*"}[2m]))
+            /
+            sum(kube_pod_container_resource_limits{pod=~"{{args.service-name}}-.*",resource="cpu"})
+
+---
+# 备用 AnalysisTemplate: 仅检查错误率（轻量级，用于快速金丝雀）
+apiVersion: argoproj.io/v1alpha1
+kind: AnalysisTemplate
+metadata:
+  name: wordbuddy-error-rate-only
+  namespace: wordbuddy-prod
+spec:
+  args:
+    - name: service-name
+  metrics:
+    - name: error-rate
+      interval: 15s
+      count: 20
+      successCondition: result[0] < 0.001
+      failureLimit: 2
+      provider:
+        prometheus:
+          address: http://prometheus-server.wordbuddy-monitoring:9090
+          query: |
+            sum(rate(http_server_requests_seconds_count{app="{{args.service-name}}",status=~"5.."}[1m]))
+            /
+            sum(rate(http_server_requests_seconds_count{app="{{args.service-name}}"}[1m]))

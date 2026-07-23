@@ -1,0 +1,132 @@
+{
+  "datasource": "file",
+  "service": "reward-service",
+  "app": "wordbuddy-reward",
+  "clusterMode": false,
+  "note": "Reward/exchange service. Involves inventory + financial-like writes; strict limits + idempotency.",
+  "flowRules": [
+    {
+      "resource": "GET:/api/reward/list",
+      "limitApp": "default",
+      "grade": 1,
+      "count": 1000,
+      "strategy": 0,
+      "controlBehavior": 0,
+      "clusterMode": false
+    },
+    {
+      "resource": "GET:/api/reward/exchange/history",
+      "limitApp": "default",
+      "grade": 1,
+      "count": 600,
+      "strategy": 0,
+      "controlBehavior": 2,
+      "maxQueueingTimeMs": 800,
+      "clusterMode": false
+    },
+    {
+      "resource": "POST:/api/reward/claim",
+      "limitApp": "default",
+      "grade": 1,
+      "count": 200,
+      "strategy": 0,
+      "controlBehavior": 2,
+      "maxQueueingTimeMs": 2000,
+      "clusterMode": false
+    },
+    {
+      "resource": "POST:/api/reward/exchange",
+      "limitApp": "default",
+      "grade": 1,
+      "count": 150,
+      "strategy": 0,
+      "controlBehavior": 2,
+      "maxQueueingTimeMs": 2000,
+      "clusterMode": false
+    },
+    {
+      "resource": "GET:/api/reward/inventory/{id}",
+      "limitApp": "default",
+      "grade": 1,
+      "count": 500,
+      "strategy": 0,
+      "controlBehavior": 0,
+      "clusterMode": false
+    }
+  ],
+  "degradeRules": [
+    {
+      "resource": "POST:/api/reward/exchange",
+      "grade": 0,
+      "count": 250,
+      "slowRatioThreshold": 1.0,
+      "timeWindow": 10,
+      "minRequestAmount": 5,
+      "statIntervalMs": 1000
+    },
+    {
+      "resource": "POST:/api/reward/exchange",
+      "grade": 1,
+      "count": 0.3,
+      "timeWindow": 20,
+      "minRequestAmount": 5,
+      "statIntervalMs": 1000,
+      "note": "stricter ratio: financial-like writes"
+    },
+    {
+      "resource": "POST:/api/reward/claim",
+      "grade": 2,
+      "count": 10,
+      "timeWindow": 60,
+      "minRequestAmount": 5,
+      "statIntervalMs": 1000
+    },
+    {
+      "resource": "POST:/api/reward/exchange",
+      "grade": 2,
+      "count": 10,
+      "timeWindow": 60,
+      "minRequestAmount": 5,
+      "statIntervalMs": 1000
+    }
+  ],
+  "systemRules": [
+    { "highestSystemLoad": 8, "avgRt": 50, "maxThread": 200, "qps": 3000, "highestCpuUsage": 0.8 }
+  ],
+  "authorityRules": [
+    {
+      "resource": "POST:/api/reward/internal/grant",
+      "limitApp": "wordbuddy-gamify,wordbuddy-engine,wordbuddy-gateway",
+      "strategy": 0
+    },
+    {
+      "resource": "GET:/api/reward/internal/balance/{userId}",
+      "limitApp": "wordbuddy-stats,wordbuddy-gateway",
+      "strategy": 0
+    }
+  ],
+  "paramFlowRules": [
+    {
+      "resource": "POST:/api/reward/exchange",
+      "grade": 1,
+      "count": 5,
+      "paramIdx": 0,
+      "paramFlowItemList": [
+        { "object": "0", "classType": "java.lang.String", "count": 5 }
+      ],
+      "durationInSec": 60,
+      "note": "per-userId exchange: 5/min (anti-abuse, idempotency required)"
+    },
+    {
+      "resource": "POST:/api/reward/claim",
+      "grade": 1,
+      "count": 5,
+      "paramIdx": 0,
+      "paramFlowItemList": [
+        { "object": "0", "classType": "java.lang.String", "count": 5 }
+      ],
+      "durationInSec": 60,
+      "note": "per-userId claim: 5/min"
+    }
+  ]
+}

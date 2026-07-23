@@ -1,0 +1,50 @@
+{{/*
+Ingress — TLS1.3, WAF annotations, hosts api.wordbuddy.cn &
+admin.wordbuddy.cn, backend per service path /api/{svc}.
+Only services with ingress.enabled are exposed.
+*/}}
+{{- $root := . -}}
+{{- if .Values.ingress.enabled }}
+{{- $apiHosts := dict -}}
+{{- $adminHosts := dict -}}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ include "wordbuddy.fullname" . }}-ingress
+  labels:
+    {{- include "wordbuddy.labels" . | nindent 4 }}
+  annotations:
+    {{- range $k, $v := .Values.ingress.annotations }}
+    {{ $k }}: {{ tpl ($v | toString) $root | quote }}
+    {{- end }}
+    # 强制 TLS1.3
+    nginx.ingress.kubernetes.io/ssl-protocols: "TLSv1.3"
+spec:
+  ingressClassName: {{ .Values.ingress.className }}
+  {{- if .Values.global.tls.enabled }}
+  tls:
+    {{- range .Values.ingress.hosts }}
+    - hosts:
+        - {{ .host | quote }}
+      secretName: {{ $root.Values.global.tls.secretName }}
+    {{- end }}
+  {{- end }}
+  rules:
+    {{- range .Values.ingress.hosts }}
+    - host: {{ .host | quote }}
+      http:
+        paths:
+          {{- range $name, $svc := $root.Values.services }}
+          {{- if and $svc.enabled $svc.ingress.enabled (eq $svc.ingress.host $.host) }}
+          - path: {{ $svc.ingress.path | quote }}
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ include "wordbuddy.serviceFullname" (dict "root" $root "svc" $svc) }}
+                port:
+                  number: {{ $svc.service.port }}
+          {{- end }}
+          {{- end }}
+    {{- end }}
+{{- end }}
